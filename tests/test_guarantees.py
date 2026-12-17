@@ -4,7 +4,7 @@ Run: python3 -m tests.test_guarantees  (from the repo root)
 Each test runs many random scenarios and asserts the guarantee every epoch.
 """
 import random, copy
-from ballast.protocol import State, Params, UNIT, ProtocolError
+from bond.protocol import State, Params, UNIT, ProtocolError
 
 N_RUNS = 300
 

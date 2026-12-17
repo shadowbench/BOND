@@ -10,8 +10,8 @@ Run: python3 -m tests.test_basket  (from the repo root)
 """
 import random
 from fractions import Fraction as Fr
-from ballast.protocol import State, Params, UNIT, ProtocolError
-from ballast.basket import Quote, Component, close_epoch_basket
+from bond.protocol import State, Params, UNIT, ProtocolError
+from bond.basket import Quote, Component, close_epoch_basket
 
 SPEC = [("USD", .22, .004), ("EUR", .18, .004), ("CNY", .12, .003), ("JPY", .08, .006),
         ("GBP", .06, .005), ("INR", .05, .004), ("CHF", .04, .005), ("BRL", .03, .010),
@@ -34,7 +34,7 @@ class World:
             self.rel[crash[0]] *= crash[1]
         # prices are in basket units: the trimmed basket of them is 1 by definition
         from math import log, exp
-        from ballast.basket import capped, trimmed_mean
+        from bond.basket import capped, trimmed_mean
         wts = capped({c.name: c.weight for c in COMPS})
         # the unit is the basket (levels definition): its trimmed mean in basket units is 1
         m = trimmed_mean([log(self.rel[k]) for k in self.rel], [wts[k] for k in self.rel])
@@ -64,7 +64,7 @@ def soak(seed, epochs=200, n=8, chained=False):
     w = World(rng)
     prev = None
     b = 1.0
-    from ballast.basket import ChainedReader, LevelsReader, Guard
+    from bond.basket import ChainedReader, LevelsReader, Guard
     reader = ChainedReader(COMPS) if chained else LevelsReader(COMPS)
     twin = LevelsReader(COMPS)          # same rules, fed clean quotes: the truth to compare with
     guard = Guard()
@@ -150,7 +150,7 @@ def test_bank_run_in_crisis(seed=1, chained=False):
                {**{u: 100 * UNIT for u in users}, "mm": 10**6 * UNIT}, price=Fr(10))
     w = World(rng)
     prev, log = None, []
-    from ballast.basket import ChainedReader, LevelsReader, Guard
+    from bond.basket import ChainedReader, LevelsReader, Guard
     reader = ChainedReader(COMPS) if chained else LevelsReader(COMPS)
     twin = LevelsReader(COMPS)          # same rules, fed clean quotes: the truth to compare with
     guard = Guard()

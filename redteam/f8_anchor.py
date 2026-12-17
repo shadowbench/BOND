@@ -2,7 +2,7 @@
 a thin, manipulated pool on the same chain/issuer submitted first replaces the deep one. (b) Like F4, the
 per-issuer median over an even number of chains is a midpoint with no agreement check."""
 from common import *
-from ballast.anchor import Reading, anchor_price
+from bond.anchor import Reading, anchor_price
 F = Fr
 def R(src, iss, ch, p): return Reading(src, iss, ch, F(p), True)
 honest = [R(f"{c}:B/{i}", i, c, 1) for i in ("USDC", "USDT", "DAI") for c in ("eth", "arb", "sol")]

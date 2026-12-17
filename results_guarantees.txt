@@ -3,8 +3,8 @@ T2 order independence: identical outcome under 4 shuffles, all runs
 T2b equal treatment: max fill-ratio spread 4.42e-07 (rounding only)
 T3 conservation: every B and S unit accounted for, every epoch
 T4 no wash profit: actor's best net from wash trading 0 micro-B (<= 0)
-T2c episode fairness: 767 episodes settled, max relative spread in S per B 1.6e-06
+T2c own-price exits: 11746 epochs of fills, each paid at its own price (worst rounding 2.0e-07); later fills never worse in a falling market
 T5 exit-time bound: actual epochs to 99% fill never above the bound (max 0.17 of it)
 T6 feed-damage bound: absurd prices never minted more than the daily caps
-T7 no griefing: a dust griefer delayed settlement by at most 0 epoch(s)
+T7 no payout delay: S reached a small exiter at most 1 epoch(s) after its fill, whatever the whale did
 T4b payee rewards: no group got more than it paid plus its customers' share; best merchant gain 840 B

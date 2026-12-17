@@ -1,0 +1,2 @@
+BK1 all invariants held: 4000 epochs over 20 worlds, 207 member crashes, 837 epochs with 2/5 lying issuers, 2 safe-mode epochs; reader within 2% of a clean twin reader in every live epoch
+BK2 bank run (80,000 B) in the epoch the largest member lost 30%: 80,000 B filled, queue empty at epoch 10 (run at 10); safe-mode epochs: none

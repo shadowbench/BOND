@@ -355,7 +355,7 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
     daily caps are scaled by action_scale. `prev` is the (index, info) of the
     last live epoch, or None. Returns (record, (index, info) or None).
     """
-    from ballast.protocol import UNIT
+    from bond.protocol import UNIT
     if reader is not None:
         idx, info = reader.step(quotes)
         pinfo = {"rel": info.get("prev_rel", {})} if isinstance(reader, ChainedReader) and prev else (prev[1] if prev else None)

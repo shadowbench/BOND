@@ -6,8 +6,8 @@ Run: python3 -m tests.difftest <path to bond_replay binary> [worlds] [epochs]
 """
 import json, random, subprocess, sys
 from fractions import Fraction as Fr
-from ballast.protocol import State, Params, UNIT, ProtocolError
-from ballast.anchor import Reading
+from bond.protocol import State, Params, UNIT, ProtocolError
+from bond.anchor import Reading
 
 CHAINS = ["ethereum", "solana", "base", "arbitrum", "tron"]
 ISSUERS = ["USDC", "USDT", "PYUSD", "FDUSD"]

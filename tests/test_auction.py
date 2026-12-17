@@ -4,7 +4,7 @@ Run: python3 -m tests.test_auction  (from the repo root)
 """
 import random, copy
 from fractions import Fraction as Fr
-from ballast.protocol import State, Params, UNIT, ProtocolError
+from bond.protocol import State, Params, UNIT, ProtocolError
 
 N = 300
 

@@ -6,7 +6,7 @@ Without a real event, toggling every epoch between two manipulated levels does t
 import random
 from math import exp, log
 from common import *
-from ballast.basket import Quote, Component, basket_index, Guard
+from bond.basket import Quote, Component, basket_index, Guard
 SPEC = [("USD", .22), ("EUR", .18), ("CNY", .12), ("JPY", .08), ("GBP", .06), ("INR", .05), ("CHF", .04),
         ("BRL", .03), ("GOLD", .08), ("OIL", .06), ("WHEAT", .04), ("COPPER", .04)]
 COMPS = [Component(n, w, 1.0) for n, w in SPEC]

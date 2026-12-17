@@ -10,8 +10,8 @@ Run: python3 -m tests.test_soak  (from the repo root)
 """
 import random
 from fractions import Fraction as Fr
-from ballast.protocol import State, Params, UNIT, ProtocolError
-from ballast.anchor import Reading
+from bond.protocol import State, Params, UNIT, ProtocolError
+from bond.anchor import Reading
 
 CHAINS = ["ethereum", "solana", "base", "arbitrum", "tron"]
 ISSUERS = ["USDC", "USDT", "PYUSD", "FDUSD"]
