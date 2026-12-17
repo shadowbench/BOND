@@ -151,8 +151,43 @@ def guarded_index(prev, idx, prev_info=None, info=None):
     return idx if with_it >= BROAD else None
 
 
+class Guard:
+    """Jump guard with confirmation, so it cannot lock up.
+
+    A large non-broad move is refused (safe mode). If the same new level then
+    holds for CONFIRM consecutive epochs, it is accepted: without this, a
+    released manipulation or a real lasting shift would keep the protocol in
+    safe mode forever. Holding a manipulated level for CONFIRM epochs earns
+    nothing (safe mode mints nothing) and costs the attacker every block.
+    """
+    CONFIRM = 3
+    TOL = 0.01      # a new level must hold within 1% for CONFIRM epochs (0.2% locked up 113 real days)
+
+    def __init__(self):
+        self.pending, self.count = None, 0
+
+    def check(self, prev_idx, idx, prev_info, info):
+        if idx is None:
+            return None
+        if guarded_index(prev_idx, idx, prev_info, info) is not None:
+            self.pending, self.count = None, 0
+            return idx
+        if self.pending is not None and abs(idx / self.pending - 1) <= self.TOL:
+            self.count += 1
+        else:
+            self.pending, self.count = idx, 1
+        if self.count >= self.CONFIRM:
+            self.pending, self.count = None, 0
+            return idx
+        return None
+
+
 class ChainedReader:
-    """The index as adopted after the real-data test (1999-2026): chain-linked.
+    """REJECTED after the creep-and-release attack: kept for the record.
+
+    A chain-linked trimmed index has memory: an attacker who pushes components
+    up slowly (counted) and releases them in one jump (trimmed) leaves part of
+    the drift in the index for good. Bond steers on the levels reader instead.""
 
     Each epoch's change is the weighted trimmed mean of the components' own
     price changes since the last live epoch, over components live in both.
@@ -207,7 +242,7 @@ class ChainedReader:
             self.idx, self.prices = self._cand
 
 
-def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reader=None):
+def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reader=None, guard=None):
     """Close one Bond epoch with the basket as the unit.
 
     Quotes are B per unit of each component, so B's price in basket units is
@@ -223,7 +258,10 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
     else:
         idx, info = basket_index(components, quotes)
         pinfo = prev[1] if prev else None
-    idx = guarded_index(prev[0] if prev else None, idx, pinfo, info)
+    if guard is not None:
+        idx = guard.check(prev[0] if prev else None, idx, pinfo, info)
+    else:
+        idx = guarded_index(prev[0] if prev else None, idx, pinfo, info)
     if idx is None or st.epochs_since_trade >= st.p.stale_epochs:
         rec = st.close_epoch_anchored([])      # empty readings -> safe mode path
         rec["basket"] = None
