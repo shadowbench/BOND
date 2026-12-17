@@ -1,0 +1,7 @@
+CU custodian failure (7 custodians, each member issued by 5; failed tokens lose half):
+  1 custodian fails                             worst index error   0.05%   safe-mode epochs   0.0 of 120
+  2 fail at once                                worst index error   0.26%   safe-mode epochs   0.0 of 120
+  3 fail at once                                worst index error   0.57%   safe-mode epochs 117.0 of 120
+  3 fail at once, same custody group            worst index error   0.57%   safe-mode epochs 117.0 of 120
+  3 fail one every 5 epochs, no quarantine      worst index error   0.43%   safe-mode epochs 112.0 of 120
+  3 fail one every 5 epochs, quarantine         worst index error   0.75%   safe-mode epochs 107.0 of 120

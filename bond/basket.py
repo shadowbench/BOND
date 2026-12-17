@@ -53,12 +53,58 @@ class Component:
     base: float       # B per unit at genesis
 
 
-def component_price(quotes, chains=CHAINS):
-    """(price, agreeing_depth, n_issuers, issuer_chain_depths) or None.
+def issuer_prices(quotes, chains=CHAINS):
+    """Per issuer: (lower median over its agreeing chains, their depths), for issuers
+    whose configured-chain majority quotes and agrees; others are absent."""
+    need = chains // 2 + 1
+    by_issuer = {}
+    for q in quotes:
+        if q.proof_ok and q.price > 0:
+            by_issuer.setdefault(q.issuer, {}).setdefault(q.chain, []).append(q)
+    iss = {}
+    for i, chs in by_issuer.items():
+        per_chain = {c: (median([q.price for q in qs]), max(q.depth for q in qs)) for c, qs in chs.items()}
+        if len(per_chain) < need:
+            continue
+        m_i = median([p for p, _ in per_chain.values()])
+        ok = [(p, d) for p, d in per_chain.values() if abs(p / m_i - 1) <= AGREE]
+        if len(ok) < need:
+            continue
+        iss[i] = (m_i, [d for _, d in ok])
+    return iss
+
+
+def component_price(quotes, chains=CHAINS, groups=None, exclude=frozenset()):
+    """(price, agreeing_depth, n_groups, group_chain_depths) or None.
 
     Within each issuer, a majority of its *configured* chains must quote and
     agree within AGREE of the issuer's (lower) median, else the issuer is out.
-    Across issuers: quorum, lower median, majority agreement as before."""
+    Quarantined issuers (`exclude`) are left out. Issuers in the same custody
+    group (`groups`: issuer -> group; default, each its own) vote as one: the
+    group's price is the lower median of its issuers. Across groups: quorum,
+    lower median, majority agreement."""
+    iss = {i: v for i, v in issuer_prices(quotes, chains).items() if i not in exclude}
+    if groups:
+        g = {}
+        for i, (p, ds) in iss.items():
+            g.setdefault(groups.get(i, i), []).append((p, ds))
+        iss = {k: (median([p for p, _ in v]), [d for _, ds in v for d in ds]) for k, v in g.items()}
+    if len(iss) < QUORUM:
+        return None
+    m = median([p for p, _ in iss.values()])
+    agree = {i: v for i, v in iss.items() if abs(v[0] / m - 1) <= AGREE}
+    # v0.9: all but one custody group must agree. When custodians split, the
+    # member is left unpriced rather than priced by whichever side is larger:
+    # three failed custodians out of five, failing in every member at once,
+    # otherwise looked like a broad move of B itself and moved the index 50%.
+    if len(agree) < max(QUORUM, len(iss) - 1):
+        return None
+    depth = sum(sum(ds) for _, ds in agree.values())
+    return m, depth, len(iss), {i: ds for i, (_, ds) in agree.items()}
+
+
+def _component_price_v08(quotes, chains=CHAINS):
+    """v0.8 version, kept for comparison in tests."""
     need = chains // 2 + 1
     by_issuer = {}
     for q in quotes:
@@ -120,7 +166,7 @@ def trimmed_mean(xs, ws, trim=TRIM):
     return num / den
 
 
-def basket_index(components, quotes, weights=None, cap=None):
+def basket_index(components, quotes, weights=None, cap=None, groups=None, exclude=None):
     """(index, info) or (None, info) in safe mode. `weights`/`cap` override the
     target weights and the per-member cap (used by the Bridge)."""
     byc = {}
@@ -128,7 +174,7 @@ def basket_index(components, quotes, weights=None, cap=None):
         byc.setdefault(q.component, []).append(q)
     live = {}
     for c in components:
-        r = component_price(byc.get(c.name, []))
+        r = component_price(byc.get(c.name, []), groups=groups, exclude=(exclude or {}).get(c.name, frozenset()))
         if r is not None:
             live[c.name] = (c, r)
     tw = weights if weights is not None else {c.name: c.weight for c in components}
@@ -234,14 +280,58 @@ class LevelsReader:
                     # attacker nothing to keep, so Bond does not rebase (open problem).
     WINDOW = 10
     CARRY = 3       # a member missing for up to this many epochs keeps its last price
+    Q_IN = 2        # an issuer off its member's price for this many epochs is quarantined
+    Q_OUT = 5       # ... and readmitted after this many consecutive epochs back on it
 
-    def __init__(self, components):
+    def __init__(self, components, groups=None):
         self.components = list(components)
         self.bases = {c.name: c.base for c in components}
         self.hist = []          # (prices, index) of accepted epochs
         self.n = 0
         self._cand = None
         self.last = {}          # name -> (price, epochs since seen)
+        self.groups = groups    # issuer -> custody group (None: each issuer its own group)
+        self.quarantine = {}    # (component, issuer) -> True while quarantined
+        self.streak = {}        # (component, issuer) -> (bad epochs, good epochs) in a row
+
+    CONTINUITY = 0.05   # the majority must sit within 5% of the member's last accepted price
+
+    def _track_custodians(self, byc):
+        """Runs every epoch, accepted or not. An issuer is counted 'off' only
+        while a strict majority of the member's issuers agree with each other
+        AND that majority sits where the member last was: a custodian that
+        breaks away is quarantined after Q_IN epochs, but a majority that
+        suddenly jumped (several custodians failing together) can never push
+        the honest minority out. Readmitted after Q_OUT epochs back on."""
+        for c in self.components:
+            k = c.name
+            if k not in self.last:
+                continue
+            ip = issuer_prices(byc.get(k, []))
+            if not ip:
+                continue
+            m = median([p for p, _ in ip.values()])
+            maj = [p for p, _ in ip.values() if abs(p / m - 1) <= AGREE]
+            steady = 2 * len(maj) > len(ip) and abs(median(maj) / self.last[k][0] - 1) <= self.CONTINUITY
+            for i, (m_i, _) in ip.items():
+                bad, good = self.streak.get((k, i), (0, 0))
+                off = abs(m_i / m - 1) > AGREE
+                if off and steady:
+                    bad, good = bad + 1, 0
+                elif not off:
+                    bad, good = 0, good + 1
+                self.streak[(k, i)] = (bad, good)
+                if not self.quarantine.get((k, i)) and bad >= self.Q_IN:
+                    self.quarantine[(k, i)] = True
+                elif self.quarantine.get((k, i)) and good >= self.Q_OUT:
+                    self.quarantine[(k, i)] = False
+
+    def _excluded(self):
+        out = {}
+        for (c, i), q in self.quarantine.items():
+            if q:
+                out.setdefault(c, set()).add(i)
+        return out
 
     def step(self, quotes):
         """An outage that drops a member would change which members the trim
@@ -254,8 +344,11 @@ class LevelsReader:
         byc = {}
         for q in quotes:
             byc.setdefault(q.component, []).append(q)
+        self._track_custodians(byc)
+        excl = self._excluded()
         for c in self.components:
-            if component_price(byc.get(c.name, [])) is not None:
+            if component_price(byc.get(c.name, []), groups=self.groups,
+                               exclude=excl.get(c.name, frozenset())) is not None:
                 live.add(c.name)
         extra = []
         for c in self.components:
@@ -263,8 +356,9 @@ class LevelsReader:
                 p = self.last[c.name][0]
                 extra += [Quote(c.name, f"carry{i}", f"carry{ch}", p, 0.0) for i in range(QUORUM) for ch in range(CHAINS)]
                 quotes = [q for q in quotes if q.component != c.name]
-        idx, info = basket_index(comps, list(quotes) + extra)
+        idx, info = basket_index(comps, list(quotes) + extra, groups=self.groups, exclude=excl)
         self._live = live
+        self._byc = byc
         self._cand = (idx, dict(info.get("price", {}))) if idx is not None else None
         return idx, info
 
@@ -277,6 +371,7 @@ class LevelsReader:
                 self.last[k] = (p, 0)
             elif k in self.last:
                 self.last[k] = (self.last[k][0], self.last[k][1] + 1)
+
         self.hist = (self.hist + [(prices, idx)])[-self.WINDOW:]
         self.n += 1
         if self.REBASE and self.n % self.REBASE == 0 and len(self.hist) >= self.WINDOW:
