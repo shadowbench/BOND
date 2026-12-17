@@ -1,4 +1,4 @@
-"""Ballast reference protocol, v0.1.
+"""Ballast reference protocol, v0.2.
 
 A deterministic state machine for money with no issuer and no collateral.
 
@@ -7,8 +7,10 @@ Two tokens
   S  the share token that absorbs volatility
 
 Three rules
-  1. Exits are batched by epoch and filled pro rata: within an epoch the
-     order and time of requests do not matter.
+  1. Exits are batched by epoch and filled pro rata. All S minted during a
+     contraction episode is pooled and settled at its end, the same amount
+     per B exited, then vested linearly: when inside an episode you asked to
+     leave does not matter.
   2. Minting of S (contraction) is capped per day at a fraction G of the S
      supply, so S cannot hyperinflate.
   3. Transfer fees go into a pool that refunds the fees of people who pay,
@@ -33,6 +35,8 @@ class Params:
     e_ppm_per_day: int = 20_000      # B expansion cap: 2% of B supply per day
     fee_ppm: int = 1_000             # transfer fee: 0.1%
     rho_ppm: int = 100_000           # share of expansion seigniorage to the fee pool
+    episode_max_days: int = 30       # forced settlement after this long (anti-griefing)
+    vest_days: int = 30              # settled S unlocks linearly over this long
 
 
 class ProtocolError(Exception):
@@ -54,6 +58,10 @@ class State:
     b_day_start: int = 0
     s_minted_today: int = 0
     b_minted_today: int = 0
+    ep_pool: int = 0       # S minted in the current episode, held in escrow
+    ep_filled: dict = field(default_factory=dict)  # account -> B filled this episode
+    ep_start: int = -1     # epoch the current episode began (-1: none)
+    vest: list = field(default_factory=list)  # [account, total, released, start_epoch]
     log: list = field(default_factory=list)
 
     # ---------------- supplies ----------------
@@ -61,7 +69,8 @@ class State:
         return sum(self.B.values()) + sum(self.exit_q.values()) + self.pool + self.reserve
 
     def supply_S(self) -> int:
-        return sum(self.S.values()) + sum(self.entry_q.values())
+        return (sum(self.S.values()) + sum(self.entry_q.values()) + self.ep_pool
+                + sum(t - r for _, t, r, _ in self.vest))
 
     # ---------------- genesis ----------------
     def genesis(self, B: dict, S: dict):
@@ -136,20 +145,38 @@ class State:
         F = min(Q, A)                      # B to fill this epoch
         minted = 0
         if Q and F:
+            if self.ep_start < 0:
+                self.ep_start = self.epoch            # a contraction episode begins
             new_q = {}
+            filled = 0
             for who, q in self.exit_q.items():
                 f = q * F // Q             # pro rata, rounded down
-                s = f * UNIT // price_S    # S paid at REF, rounded down
-                self.S[who] = self.S.get(who, 0) + s
-                minted += s
+                self.ep_filled[who] = self.ep_filled.get(who, 0) + f
+                filled += f
                 if q - f:
                     new_q[who] = q - f     # unfilled stays, no seniority
-            filled = Q - sum(new_q.values())
+            minted = filled * UNIT // price_S   # S at REF, into escrow
+            self.ep_pool += minted
             self.exit_q = new_q
-            # filled B is burned (it simply leaves supply)
-            rec["exit_filled_B"] = filled
+            rec["exit_filled_B"] = filled       # filled B is burned
         self.s_minted_today += minted
         rec.update(exit_queued_B=Q, s_minted=minted)
+
+        # --- 2b. settle the episode: same S for every B that exited in it
+        rec["s_dust_burned"] = 0
+        if self.ep_start >= 0 and (not self.exit_q or
+                self.epoch + 1 - self.ep_start >= p.episode_max_days * epd):
+            tot = sum(self.ep_filled.values())
+            given = 0
+            for who, f in self.ep_filled.items():
+                share = self.ep_pool * f // tot if tot else 0
+                if share:
+                    self.vest.append([who, share, 0, self.epoch + 1])
+                given += share
+            rec["s_dust_burned"] = self.ep_pool - given
+            rec["episode_settled"] = dict(self.ep_filled)
+            rec["episode_pool"] = self.ep_pool
+            self.ep_pool, self.ep_filled, self.ep_start = 0, {}, -1
 
         # --- 3. expansion: only when B trades above REF
         E = sum(self.entry_q.values())
@@ -163,7 +190,7 @@ class State:
             new_e = {}
             burned_S = 0
             for who, e in self.entry_q.items():
-                g = G * e // want if want else 0      # B granted, pro rata
+                g = G * e // E                        # B granted, pro rata by S escrowed
                 s_used = -(-g * UNIT // price_S)      # S burned, rounded up
                 if s_used > e:                        # never pay for S not burned
                     s_used = e
@@ -195,6 +222,19 @@ class State:
         self.pool = 0
         self.fees_paid = {}
         rec["refunded"] = refunded
+
+        # --- 5. release vested S linearly
+        span = max(1, p.vest_days * epd)
+        keep = []
+        for v in self.vest:
+            who, total, rel, start = v
+            due = total * min(span, max(0, self.epoch + 1 - start)) // span
+            if due > rel:
+                self.S[who] = self.S.get(who, 0) + due - rel
+                v[2] = due
+            if v[2] < total:
+                keep.append(v)
+        self.vest = keep
 
         self.epoch += 1
         self.log.append(rec)

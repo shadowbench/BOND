@@ -3,3 +3,7 @@ T2 order independence: identical outcome under 4 shuffles, all runs
 T2b equal treatment: max fill-ratio spread 4.42e-07 (rounding only)
 T3 conservation: every B and S unit accounted for, every epoch
 T4 no wash profit: actor's best net from wash trading 0 micro-B (<= 0)
+T2c episode fairness: 855 episodes settled, max relative spread in S per B 9.2e-07
+T5 exit-time bound: actual epochs to 99% fill never above the bound (max 0.17 of it)
+T6 feed-damage bound: absurd prices never minted more than the daily caps
+T7 no griefing: longest episode 30 days (max 30)

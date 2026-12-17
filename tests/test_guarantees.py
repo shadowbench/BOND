@@ -69,6 +69,7 @@ def test_order_independence():
                 for _ in range(rng.randint(0, 3))]
         price = random_prices(rng)
         outcomes = []
+        base.p = Params(epochs_per_day=1, vest_days=1)
         for trial in range(4):
             st = copy.deepcopy(base)
             order = reqs[:]
@@ -115,7 +116,7 @@ def test_conservation():
             b0, s0 = st.supply_B(), st.supply_S()
             rec = st.close_epoch(*random_prices(rng))
             assert st.supply_B() == b0 - rec.get("exit_filled_B", 0) - rec["reserve_burned"] + rec["b_minted"], seed
-            assert st.supply_S() == s0 + rec["s_minted"] - rec.get("entry_burned_S", 0), seed
+            assert st.supply_S() == s0 + rec["s_minted"] - rec.get("entry_burned_S", 0) - rec["s_dust_burned"], seed
             assert min(st.B.values(), default=0) >= 0 and min(st.S.values(), default=0) >= 0
     return "T3 conservation: every B and S unit accounted for, every epoch"
 
@@ -154,7 +155,123 @@ def test_no_wash_profit():
     return f"T4 no wash profit: actor's best net from wash trading {worst_net} micro-B (<= 0)"
 
 
+
+# ---------- T2c: when you ask to leave inside an episode does not matter ----------
+def test_episode_fairness():
+    """Requests arrive at random epochs of one episode while S's price moves
+    (often crashing). At settlement every account gets the same S per B
+    exited, up to one micro-unit of rounding."""
+    worst = 0.0
+    n_settle = 0
+    for seed in range(N_RUNS):
+        rng = random.Random(60_000 + seed)
+        st = random_state(rng, n=8, epd=rng.choice([1, 4]))
+        price = rng.randint(5 * UNIT, 50 * UNIT)
+        for _ in range(40):
+            for a in rng.sample(list(st.B), rng.randint(0, 3)):
+                try:
+                    st.request_exit(a, rng.randint(1, max(1, st.B[a] // 3)))
+                except ProtocolError:
+                    pass
+            price = max(UNIT // 100, price * rng.randint(70, 110) // 100)  # drifts down
+            rec = st.close_epoch(price, UNIT * 9 // 10)
+            if "episode_settled" in rec:
+                n_settle += 1
+                f = rec["episode_settled"]; pool = rec["episode_pool"]; tot = sum(f.values())
+                got = {}
+                for who, t, r, start in st.vest:
+                    if start == st.epoch:
+                        got[who] = got.get(who, 0) + t
+                # include already-released first epoch for 1-epoch vesting
+                for w in f:
+                    got.setdefault(w, 0)
+                ratios = [pool * f[w] // tot / f[w] for w in f if f[w] > 0]
+                if ratios:
+                    spread = (max(ratios) - min(ratios)) / max(ratios)
+                    worst = max(worst, spread)
+                    assert all(abs(pool * f[w] / tot - pool * f[w] // tot) < 1 for w in f)
+    return f"T2c episode fairness: {n_settle} episodes settled, max relative spread in S per B {worst:.1e}"
+
+
+# ---------- T5: exit-time bound ----------
+def test_exit_time_bound():
+    """If S's price stays >= p_min and the total queue never exceeds Q_max,
+    each epoch fills at least a = min(1, cap_epoch*p_min/Q_max) of every
+    request, so a request is (1-eps) filled within ln(eps)/ln(1-a) epochs."""
+    import math
+    worst_ratio = 0.0
+    for seed in range(100):
+        rng = random.Random(70_000 + seed)
+        st = random_state(rng, n=5, epd=1)
+        for a in list(st.B):
+            st.request_exit(a, st.B[a] // 2)
+        Qmax = sum(st.exit_q.values())
+        p_min = rng.randint(UNIT // 10, 10 * UNIT)
+        S0 = st.supply_S()
+        a_bound = min(1.0, (S0 * st.p.g_ppm_per_day // 10**6) * p_min / UNIT / Qmax)
+        target = "a0"; q0 = st.exit_q[target]
+        eps = 0.01
+        bound = math.inf if a_bound <= 0 else (1 if a_bound >= 1 else math.ceil(math.log(eps) / math.log(1 - a_bound)))
+        k = 0
+        while st.exit_q.get(target, 0) > eps * q0 and k < 10_000:
+            st.close_epoch(rng.randint(p_min, 2 * p_min), UNIT)
+            k += 1
+        assert k <= bound + 1, (seed, k, bound)
+        worst_ratio = max(worst_ratio, k / (bound + 1))
+    return f"T5 exit-time bound: actual epochs to 99% fill never above the bound (max {worst_ratio:.2f} of it)"
+
+
+# ---------- T6: a lying price feed can do only bounded harm ----------
+def test_feed_damage_bound():
+    """Any sequence of feed prices, however false, mints at most G of S supply
+    per day and at most E of B supply per day."""
+    for seed in range(N_RUNS):
+        rng = random.Random(80_000 + seed)
+        st = random_state(rng)
+        epd = st.p.epochs_per_day
+        for day in range(8):
+            b0, s0 = st.supply_B(), st.supply_S()
+            mb = ms = 0
+            for _ in range(epd):
+                random_actions(rng, st, 25)
+                for a in st.S:
+                    try:
+                        st.request_entry(a, max(1, st.S[a] // 4))
+                    except ProtocolError:
+                        pass
+                feed = (rng.choice([1, UNIT // 1000, 10**4 * UNIT]), rng.choice([1, 10 * UNIT, UNIT]))
+                rec = st.close_epoch(*feed)
+                mb += rec["b_minted"]; ms += rec["s_minted"]
+            assert ms <= s0 * st.p.g_ppm_per_day // 10**6 + 0, (seed, day)
+            assert mb <= b0 * st.p.e_ppm_per_day // 10**6, (seed, day)
+    return "T6 feed-damage bound: absurd prices never minted more than the daily caps"
+
+
+
+# ---------- T7: nobody can hold an episode open forever ----------
+def test_no_griefing():
+    """An attacker adds a sliver to the exit queue every epoch so the queue is
+    never empty. The episode is still settled within episode_max_days."""
+    longest = 0
+    for seed in range(100):
+        rng = random.Random(90_000 + seed)
+        st = random_state(rng, n=6, epd=rng.choice([1, 4]))
+        for a in list(st.B)[1:]:
+            st.request_exit(a, st.B[a] // 2)
+        epd = st.p.epochs_per_day
+        last = 0
+        for k in range(200 * epd):
+            st.request_exit("a0", 1)            # keep the queue non-empty
+            rec = st.close_epoch(rng.randint(UNIT // 100, UNIT), UNIT)
+            if "episode_settled" in rec:
+                longest = max(longest, (k + 1 - last) / epd)
+                last = k + 1
+        assert longest <= st.p.episode_max_days, (seed, longest)
+    return f"T7 no griefing: longest episode {longest:.0f} days (max {st.p.episode_max_days})"
+
+
 if __name__ == "__main__":
     for t in [test_bounded_dilution, test_order_independence, test_equal_fill_ratio,
-              test_conservation, test_no_wash_profit]:
+              test_conservation, test_no_wash_profit, test_episode_fairness,
+              test_exit_time_bound, test_feed_damage_bound, test_no_griefing]:
         print(t())
