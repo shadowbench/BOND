@@ -1,4 +1,4 @@
-"""Bond reference protocol, v0.6.
+"""Bond reference protocol, v0.7.
 
 A deterministic state machine for money with no issuer and no collateral.
 
@@ -13,9 +13,10 @@ Three rules
      leave does not matter.
   2. Minting of S (contraction) is capped per day at a fraction G of the S
      supply, so S cannot hyperinflate.
-  3. Transfer fees go into a pool that refunds the fees of people who pay,
-     funded also by a share of expansion seigniorage. A refund never exceeds
-     the fees an account paid, so trading with yourself never earns money.
+  3. Transfer fees go into a pool. Each fee's refund right is split between
+     payer and payee, so both sides of real commerce are rewarded; no payment
+     earns back more than its own fee, so paying yourself never profits.
+     Surplus buys back and burns S.
 
 All amounts are integers in micro-units (1 unit = 10**6). Prices come from a
 price feed as integers in micro-reference-units per whole token. The feed is
@@ -38,7 +39,10 @@ class Params:
     e_ppm_per_day: int = 20_000      # B expansion cap: 2% of B supply per day
     fee_ppm: int = 1_000             # transfer fee: 0.1%
     rho_ppm: int = 100_000           # share of expansion seigniorage to the fee pool
-    episode_max_days: int = 30       # forced settlement after this long (anti-griefing)
+    episode_max_days: int = 90       # backstop: settle an episode after this long
+    episode_dust_ppm: int = 1_000    # settle once the queue left is below 0.1% of what was filled
+    payee_share_ppm: int = 500_000   # half of each fee's refund right goes to the payee
+    stale_epochs: int = 5            # no auction trade for this long -> safe mode
     vest_days: int = 30              # settled S unlocks linearly over this long
     price_window: int = 5            # exits price S over the last K auction prices
     exit_price_rule: str = "max"     # "max": highest of the window (push must last K epochs); "median"
@@ -56,6 +60,8 @@ class State:
     exit_q: dict = field(default_factory=dict)  # account -> B escrowed to exit
     entry_q: dict = field(default_factory=dict) # account -> S escrowed to enter
     fees_paid: dict = field(default_factory=dict)  # this epoch
+    credits: dict = field(default_factory=dict)    # refund rights this epoch (payer and payee)
+    epochs_since_trade: int = 0
     pool: int = 0          # B held for fee refunds
     reserve: int = 0       # B dust and unrefunded pool, burned in contraction
     epoch: int = 0
@@ -103,6 +109,12 @@ class State:
         self.B[to] = self.B.get(to, 0) + amount
         self.pool += fee
         self.fees_paid[frm] = self.fees_paid.get(frm, 0) + fee
+        # the refund right of this fee is split between payer and payee:
+        # merchants earn from customers, but no payment ever earns more back
+        # than its own fee, so paying yourself never profits
+        to_payee = fee * self.p.payee_share_ppm // 10**6
+        self.credits[frm] = self.credits.get(frm, 0) + fee - to_payee
+        self.credits[to] = self.credits.get(to, 0) + to_payee
 
     def request_exit(self, who: str, amount: int):
         amount = int(amount)
@@ -174,6 +186,7 @@ class State:
         self.buys, self.sells = [], []
         self.reserve += self.B.pop(PROT, 0)        # unspent buyback B goes back
         self.buyback_S = self.S.pop(PROT, 0)       # bought S is burned
+        self.epochs_since_trade = 0 if pi is not None else self.epochs_since_trade + 1
         if pi is not None:
             self.last_price = pi
         if self.last_price > 0:            # an epoch without trades repeats the last price
@@ -193,6 +206,8 @@ class State:
         In safe mode (no quorum, or sources disagree) the epoch settles the
         auction and refunds but mints nothing: no S for exits, no new B."""
         price, reason = anchor_price(readings)
+        if price is not None and self.epochs_since_trade >= self.p.stale_epochs:
+            price, reason = None, f"safe mode: no auction trade for {self.epochs_since_trade} epochs"
         if price is None:
             pi = self.run_auction()
             saved = (self.p.g_ppm_per_day, self.p.e_ppm_per_day)
@@ -274,9 +289,10 @@ class State:
 
         # --- 2b. settle the episode: same S for every B that exited in it
         rec["s_dust_burned"] = 0
+        tot = sum(self.ep_filled.values())
         if self.ep_start >= 0 and (not self.exit_q or
+                sum(self.exit_q.values()) * 10**6 <= p.episode_dust_ppm * tot or
                 self.epoch + 1 - self.ep_start >= p.episode_max_days * epd):
-            tot = sum(self.ep_filled.values())
             given = 0
             for who, f in self.ep_filled.items():
                 share = self.ep_pool * f // tot if tot else 0
@@ -317,20 +333,22 @@ class State:
             rec.update(entry_burned_S=burned_S)
         rec["b_minted"] = b_minted
 
-        # --- 4. fee refunds: each payer gets back at most what it paid
-        T = sum(self.fees_paid.values())
+        # --- 4. fee refunds: by refund rights (payer and payee share each fee);
+        #        total refunds never exceed total fees paid
+        T = sum(self.credits.values())
         refunded = 0
         rec["refund_by"] = {}
         if T:
             budget = min(self.pool, T)
-            for who, f in self.fees_paid.items():
-                r = f * budget // T
+            for who, c in self.credits.items():
+                r = c * budget // T
                 self.B[who] = self.B.get(who, 0) + r
                 refunded += r
-                rec["refund_by"][who] = (r, f)
-        self.reserve += self.pool - refunded   # surplus backs the next contraction
+                rec["refund_by"][who] = (r, c, self.fees_paid.get(who, 0))
+        self.reserve += self.pool - refunded   # surplus buys back S next epoch
         self.pool = 0
         self.fees_paid = {}
+        self.credits = {}
         rec["refunded"] = refunded
 
         # --- 5. release vested S linearly

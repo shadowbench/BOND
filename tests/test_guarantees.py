@@ -147,9 +147,9 @@ def test_no_wash_profit():
                 except ProtocolError:
                     pass
             rec = st.close_epoch(rng.randint(UNIT, 10 * UNIT), 6 * UNIT // 5)
-            for who, (r, f) in rec["refund_by"].items():
-                assert r <= f, (seed, who, r, f)
-            net = sum(r - f for w, (r, f) in rec["refund_by"].items() if w in mine)
+            for who, (r, c, paid) in rec["refund_by"].items():
+                assert r <= c, (seed, who, r, c)
+            net = sum(r - paid for w, (r, c, paid) in rec["refund_by"].items() if w in mine)
             assert net <= 0, (seed, net)
             worst_net = net if worst_net is None else max(worst_net, net)
     return f"T4 no wash profit: actor's best net from wash trading {worst_net} micro-B (<= 0)"
@@ -248,30 +248,74 @@ def test_feed_damage_bound():
 
 
 
-# ---------- T7: nobody can hold an episode open forever ----------
+# ---------- T7: dust cannot hold an episode open ----------
 def test_no_griefing():
     """An attacker adds a sliver to the exit queue every epoch so the queue is
-    never empty. The episode is still settled within episode_max_days."""
-    longest = 0
+    never empty. Episodes still settle as soon as the real queue is drained:
+    the griefer changes no episode's length by more than one epoch."""
+    worst = 0
     for seed in range(100):
-        rng = random.Random(90_000 + seed)
-        st = random_state(rng, n=6, epd=rng.choice([1, 4]))
-        for a in list(st.B)[1:]:
-            st.request_exit(a, st.B[a] // 2)
-        epd = st.p.epochs_per_day
-        last = 0
-        for k in range(200 * epd):
-            st.request_exit("a0", 1)            # keep the queue non-empty
-            rec = st.close_epoch(rng.randint(UNIT // 100, UNIT), UNIT)
-            if "episode_settled" in rec:
-                longest = max(longest, (k + 1 - last) / epd)
-                last = k + 1
-        assert longest <= st.p.episode_max_days, (seed, longest)
-    return f"T7 no griefing: longest episode {longest:.0f} days (max {st.p.episode_max_days})"
+        lengths = []
+        for grief in (False, True):
+            rng = random.Random(90_000 + seed)
+            st = random_state(rng, n=6, epd=rng.choice([1, 4]))
+            for a in list(st.B)[1:]:
+                st.request_exit(a, st.B[a] // 2)
+            first = None
+            for k in range(400 * st.p.epochs_per_day):
+                if grief:
+                    st.request_exit("a0", 1)
+                rec = st.close_epoch(rng.randint(UNIT // 100, UNIT), UNIT)
+                if "episode_settled" in rec:
+                    first = k
+                    break
+            lengths.append(first)
+        assert lengths[0] is not None and lengths[1] is not None, seed
+        worst = max(worst, lengths[1] - lengths[0])
+        assert lengths[1] - lengths[0] <= 1, (seed, lengths)
+    return f"T7 no griefing: a dust griefer delayed settlement by at most {worst} epoch(s)"
+
+
+# ---------- T4b: merchants earn, colluders do not ----------
+def test_payee_rewards():
+    """Each fee's refund right is split between payer and payee. For any group
+    of accounts: refunds <= fees the group paid + the payee share of fees
+    outsiders paid to it. A group trading only among itself never profits;
+    a merchant paid by customers earns."""
+    merchant_gain = 0
+    for seed in range(N_RUNS):
+        rng = random.Random(95_000 + seed)
+        st = random_state(rng, n=10, epd=1)
+        group = set(rng.sample(list(st.B), rng.randint(1, 4)))
+        outsiders = [a for a in st.B if a not in group]
+        paid_in = 0
+        for _ in range(rng.randint(5, 60)):
+            a, b = rng.sample(list(st.B), 2)
+            fee_before = st.pool
+            try:
+                st.transfer(a, b, rng.randint(1, max(1, st.B[a] // 3)))
+            except ProtocolError:
+                continue
+            fee = st.pool - fee_before
+            if a not in group and b in group:
+                paid_in += fee * st.p.payee_share_ppm // 10**6
+        for o in outsiders:                       # seigniorage into the pool
+            try:
+                st.request_entry(o, max(1, st.S[o] // 3))
+            except ProtocolError:
+                pass
+        rec = st.close_epoch(rng.randint(UNIT, 10 * UNIT), 6 * UNIT // 5)
+        got = sum(r for w, (r, c, paid) in rec["refund_by"].items() if w in group)
+        paid = sum(paid for w, (r, c, paid) in rec["refund_by"].items() if w in group)
+        assert got <= paid + paid_in, (seed, got, paid, paid_in)
+        if paid_in == 0:
+            assert got <= paid, (seed, "collusion profited")
+        merchant_gain = max(merchant_gain, got - paid)
+    return f"T4b payee rewards: no group got more than it paid plus its customers' share; best merchant gain {merchant_gain / UNIT:,.0f} B"
 
 
 if __name__ == "__main__":
     for t in [test_bounded_dilution, test_order_independence, test_equal_fill_ratio,
               test_conservation, test_no_wash_profit, test_episode_fairness,
-              test_exit_time_bound, test_feed_damage_bound, test_no_griefing]:
+              test_exit_time_bound, test_feed_damage_bound, test_no_griefing, test_payee_rewards]:
         print(t())

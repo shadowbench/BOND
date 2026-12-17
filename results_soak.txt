@@ -1,1 +1,1 @@
-SOAK all invariants held: 12000 epochs over 40 worlds; 12000 auctions cleared, 10531 episodes settled, 1 safe-mode epochs, 34,540,657 S bought back and burned
+SOAK all invariants held: 12000 epochs over 40 worlds; 12000 auctions cleared, 10548 episodes settled, 1 safe-mode epochs, 35,585,866 S bought back and burned

@@ -4,3 +4,4 @@ AN3 issuer depeg: anchor held 1830 times, safe mode 170 times, never followed th
 AN4 safe mode: 300 epochs below quorum, no S or B minted
 AN5 end to end: 40/40 epochs anchored despite an attacked market every third epoch; exit queue cleared
 AN6 real disagreement: issuers split 10% apart always gave safe mode
+AN7 stale auction: minting stopped after 5 epochs without trades and resumed once trading did

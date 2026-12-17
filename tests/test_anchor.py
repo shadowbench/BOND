@@ -139,7 +139,28 @@ def test_real_disagreement_stops_minting():
     return "AN6 real disagreement: issuers split 10% apart always gave safe mode"
 
 
+
+def test_stale_auction_mints_nothing():
+    """AN7. If the auction has not cleared for 5 epochs, the price of S is
+    unknown: the protocol mints nothing until trading resumes."""
+    rng = random.Random(9)
+    st = State(p=Params())
+    st.genesis({"a": 10**8 * UNIT, "mm": 10**9 * UNIT}, {"mm": 10**7 * UNIT}, price=10)
+    st.request_exit("a", 10**6 * UNIT)
+    states = []
+    for d in range(12):
+        if d >= 6:                                    # trading resumes on day 6
+            st.order_buy_S("mm", 10 * UNIT, 10); st.order_sell_S("mm", 10 * UNIT, 10)
+        rd = market(rng, rng.sample(CHAINS, 4), rng.sample(ISSUERS, 3), Fr(1))
+        rec = st.close_epoch_anchored(rd)
+        states.append(rec["anchor"] is not None)
+        if rec["anchor"] is None:
+            assert rec["s_minted"] == 0 and rec["b_minted"] == 0
+    assert states[:5] == [True] * 5 and not any(states[5:7]) and all(states[7:]), states
+    return "AN7 stale auction: minting stopped after 5 epochs without trades and resumed once trading did"
+
+
 if __name__ == "__main__":
     for t in [test_minority_cannot_move, test_bad_proofs_and_clones_ignored, test_issuer_depeg,
-              test_safe_mode_mints_nothing, test_anchored_end_to_end, test_real_disagreement_stops_minting]:
+              test_safe_mode_mints_nothing, test_anchored_end_to_end, test_real_disagreement_stops_minting, test_stale_auction_mints_nothing]:
         print(t())

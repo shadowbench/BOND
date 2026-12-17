@@ -85,8 +85,9 @@ def soak(seed, epochs=300, n=8):
         assert day_minted <= day_s0 * st.p.g_ppm_per_day // 10**6, (seed, e, "S cap")
         if rec["anchor"] is None:
             assert rec["s_minted"] == 0 and rec["b_minted"] == 0, (seed, e, "safe mode minted")
-        for who, (r, f) in rec["refund_by"].items():
-            assert r <= f, (seed, e, "refund above fees")
+        for who, (r, c, paid) in rec["refund_by"].items():
+            assert r <= c, (seed, e, "refund above refund rights")
+        assert rec["refunded"] <= sum(paid for r, c, paid in rec["refund_by"].values()), (seed, e, "refunds above fees")
         stats["epochs"] += 1
         stats["safe"] += rec["anchor"] is None
         stats["settled"] += "episode_settled" in rec
