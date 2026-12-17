@@ -1,4 +1,4 @@
-"""Ballast reference protocol, v0.2.
+"""Bond reference protocol, v0.2.
 
 A deterministic state machine for money with no issuer and no collateral.
 

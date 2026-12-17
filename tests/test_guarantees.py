@@ -1,4 +1,4 @@
-"""Property tests for Ballast's four guarantees, on random adversarial runs.
+"""Property tests for Bond's four guarantees, on random adversarial runs.
 
 Run: python3 -m tests.test_guarantees  (from the repo root)
 Each test runs many random scenarios and asserts the guarantee every epoch.

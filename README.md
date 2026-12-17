@@ -1,4 +1,4 @@
-# Ballast
+# Bond
 
 Money with no issuer and no collateral that cannot die of panic.
 
