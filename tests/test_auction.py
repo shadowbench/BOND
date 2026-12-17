@@ -138,7 +138,45 @@ def test_end_to_end():
     return f"A5 end to end: auction price {st.last_price} B/S drove {len(st.log)} epoch closes; exits settled via the auction price"
 
 
+
+def test_walk_down_does_not_pay():
+    """A6. An exiting attacker dumps S into the auction for several epochs to
+    push the price down, so exits pay out more S. With exits priced at the
+    highest auction price of the last 5 epochs, the attack never pays, even
+    when the crisis keeps the exit queue open for about two weeks."""
+    import itertools
+    P = Fr(10)
+    def safe(f, *a):
+        try:
+            f(*a)
+        except ProtocolError:
+            pass
+    def run(depth, Y, A, crowd=3 * 10**8, days=90):
+        st = State(p=Params(price_window=5, exit_price_rule="max"))
+        st.genesis({"mm": 10**10 * UNIT, "att": 10**6 * UNIT, "crowd": crowd * UNIT},
+                   {"mm": 10**8 * UNIT, "att": 2 * 10**6 * UNIT}, price=P)
+        for d in range(days):
+            safe(st.order_buy_S, "mm", 10 * UNIT, P); safe(st.order_sell_S, "mm", 10 * UNIT, P)
+            for k in range(1, 6):
+                safe(st.order_buy_S, "mm", depth * UNIT, P * (1 - Fr(k, 100)))
+                safe(st.order_sell_S, "mm", depth * UNIT, P * (1 + Fr(k, 100)))
+            if d == 0:
+                st.request_exit("att", 10**6 * UNIT); st.request_exit("crowd", crowd * UNIT)
+            if d < A and st.S.get("att", 0) > 0:
+                st.order_sell_S("att", min(Y * UNIT, st.S["att"]), P / 1000)
+            st.close_epoch_auction(UNIT)
+        unv = sum(t - r for w, t, r, _ in st.vest if w == "att")
+        return Fr(st.B.get("att", 0)) + Fr(st.S.get("att", 0) + unv) * P
+    base = run(10**4, 0, 0)
+    best = None
+    for depth, Y, A in itertools.product([10**3, 10**4, 10**5], [10**4, 10**5, 10**6], [1, 3, 5, 10, 20]):
+        gain = run(depth, Y, A) - base
+        assert gain <= 0, (depth, Y, A, float(gain / UNIT))
+        best = gain if best is None else max(best, gain)
+    return f"A6 walk-down does not pay: 45 attacks during a 13-day crisis, best result {float(best / UNIT):,.0f} B (a loss)"
+
+
 if __name__ == "__main__":
     for t in [test_uniform_price_and_limits, test_order_independence, test_conservation,
-              test_manipulation_costs, test_end_to_end]:
+              test_manipulation_costs, test_end_to_end, test_walk_down_does_not_pay]:
         print(t())

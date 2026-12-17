@@ -3,3 +3,4 @@ A2 order independence: same price and fills under 4 shuffles, all runs
 A3 conservation: no B or S created; dust only (at most 20 micro-S)
 A4 manipulation is bounded and costly: an attacker dumping up to 100k S at 1/1000 of the price moved it at most 5% (the honest book's depth) and lost 10 to 2500 S of value
 A5 end to end: auction price 10 B/S drove 40 epoch closes; exits settled via the auction price
+A6 walk-down does not pay: 45 attacks during a 13-day crisis, best result -1,000 B (a loss)

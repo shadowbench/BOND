@@ -1,4 +1,4 @@
-"""Bond reference protocol, v0.2.
+"""Bond reference protocol, v0.4.
 
 A deterministic state machine for money with no issuer and no collateral.
 
@@ -39,6 +39,8 @@ class Params:
     rho_ppm: int = 100_000           # share of expansion seigniorage to the fee pool
     episode_max_days: int = 30       # forced settlement after this long (anti-griefing)
     vest_days: int = 30              # settled S unlocks linearly over this long
+    price_window: int = 5            # exits price S over the last K auction prices
+    exit_price_rule: str = "max"     # "max": highest of the window (push must last K epochs); "median"
 
 
 class ProtocolError(Exception):
@@ -67,6 +69,7 @@ class State:
     buys: list = field(default_factory=list)  # (who, S wanted, max B per S, B escrowed)
     sells: list = field(default_factory=list) # (who, S escrowed, min B per S)
     last_price: Fraction = Fraction(0)        # last auction price, B per S
+    prices: list = field(default_factory=list) # recent auction prices (window)
     log: list = field(default_factory=list)
 
     # ---------------- supplies ----------------
@@ -87,6 +90,7 @@ class State:
         self.s_day_start, self.b_day_start = self.supply_S(), self.supply_B()
         if price is not None:
             self.last_price = Fraction(price)   # opening reference, B per S
+            self.prices = [self.last_price] * self.p.price_window   # seed the window
 
     # ---------------- user actions ----------------
     def transfer(self, frm: str, to: str, amount: int):
@@ -154,7 +158,17 @@ class State:
         self.buys, self.sells = [], []
         if pi is not None:
             self.last_price = pi
+        if self.last_price > 0:            # an epoch without trades repeats the last price
+            self.prices = (self.prices + [self.last_price])[-self.p.price_window:]
         return pi
+
+    def reference_price(self):
+        """Price of S used for exits, from the last K auction prices. With "max",
+        pushing the price down helps an exiter only if it lasts K whole epochs."""
+        xs = sorted(self.prices)
+        if not xs:
+            return self.last_price
+        return xs[-1] if self.p.exit_price_rule == "max" else xs[len(xs) // 2]
 
     def close_epoch_auction(self, price_B: int = UNIT):
         """v0.3 close: the S price comes from the protocol's own auction,
@@ -162,7 +176,7 @@ class State:
         pi = self.run_auction()
         if self.last_price <= 0:
             raise ProtocolError("no auction price yet")
-        price_S = max(1, int(self.last_price * price_B))
+        price_S = max(1, int(self.reference_price() * price_B))
         rec = self.close_epoch(price_S, price_B)
         rec["auction_price"] = pi
         rec["auction_dust_S"] = self.auction_dust_S
