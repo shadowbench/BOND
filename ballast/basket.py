@@ -151,7 +151,63 @@ def guarded_index(prev, idx, prev_info=None, info=None):
     return idx if with_it >= BROAD else None
 
 
-def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None):
+class ChainedReader:
+    """The index as adopted after the real-data test (1999-2026): chain-linked.
+
+    Each epoch's change is the weighted trimmed mean of the components' own
+    price changes since the last live epoch, over components live in both.
+    A member that drifts for years (a chronic depreciator) or jumps for a day
+    falls in the trimmed tails each day, instead of being judged against a
+    genesis level. step() proposes; commit() accepts once the guard passes.
+    """
+
+    def __init__(self, components):
+        self.components = components
+        self.idx = 1.0
+        self.prices = None
+        self._cand = None
+
+    def step(self, quotes):
+        byc = {}
+        for q in quotes:
+            byc.setdefault(q.component, []).append(q)
+        live = {}
+        for c in self.components:
+            r = component_price(byc.get(c.name, []))
+            if r is not None:
+                live[c.name] = r
+        target = capped({c.name: c.weight for c in self.components})
+        info = {"live": sorted(live), "live_weight": sum(target[k] for k in live)}
+        if info["live_weight"] < MIN_LIVE:
+            self._cand = None
+            return None, info
+        prices = {k: r[0] for k, r in live.items()}
+        info["depth"] = {k: r[1] for k, r in live.items()}
+        if self.prices is None:
+            self._cand = (1.0, prices)
+            info["weights"] = capped({k: target[k] for k in live})
+            info["rel"] = dict(prices)
+            return self.idx, info
+        common = [k for k in prices if k in self.prices]
+        if sum(target[k] for k in common) < MIN_LIVE:
+            self._cand = None
+            return None, info
+        w = capped({k: target[k] for k in common})
+        d = trimmed_mean([log(prices[k] / self.prices[k]) for k in common], [w[k] for k in common])
+        new = self.idx * exp(d)
+        merged = dict(self.prices); merged.update(prices)
+        self._cand = (new, merged)
+        info["weights"] = w
+        info["rel"] = {k: prices[k] for k in common}
+        info["prev_rel"] = {k: self.prices[k] for k in common}
+        return new, info
+
+    def commit(self):
+        if self._cand:
+            self.idx, self.prices = self._cand
+
+
+def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reader=None):
     """Close one Bond epoch with the basket as the unit.
 
     Quotes are B per unit of each component, so B's price in basket units is
@@ -161,8 +217,13 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None):
     last live epoch, or None. Returns (record, (index, info) or None).
     """
     from ballast.protocol import UNIT
-    idx, info = basket_index(components, quotes)
-    idx = guarded_index(prev[0] if prev else None, idx, prev[1] if prev else None, info)
+    if reader is not None:
+        idx, info = reader.step(quotes)
+        pinfo = {"rel": info.get("prev_rel", {})} if prev else None
+    else:
+        idx, info = basket_index(components, quotes)
+        pinfo = prev[1] if prev else None
+    idx = guarded_index(prev[0] if prev else None, idx, pinfo, info)
     if idx is None or st.epochs_since_trade >= st.p.stale_epochs:
         rec = st.close_epoch_anchored([])      # empty readings -> safe mode path
         rec["basket"] = None
@@ -177,6 +238,8 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None):
         object.__setattr__(st.p, "g_ppm_per_day", saved[0])
         object.__setattr__(st.p, "e_ppm_per_day", saved[1])
     rec.update(basket=idx, anchor=idx, action_scale=scale)
+    if reader is not None:
+        reader.commit()
     return rec, (idx, info)
 
 

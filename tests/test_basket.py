@@ -36,8 +36,11 @@ class World:
         from math import log, exp
         from ballast.basket import capped, trimmed_mean
         wts = capped({c.name: c.weight for c in COMPS})
-        m = trimmed_mean([log(self.rel[k]) for k in self.rel], [wts[k] for k in self.rel])
+        # the unit is the chain-linked basket: each day's trimmed mean change is zero in basket units
+        prev = getattr(self, "prev", None) or {k: 1.0 for k in self.rel}
+        m = trimmed_mean([log(self.rel[k] / prev[k]) for k in self.rel], [wts[k] for k in self.rel])
         self.rel = {k: v / exp(m) for k, v in self.rel.items()}
+        self.prev = dict(self.rel)
 
     def quotes(self, b, liars=(), outage=(), noise=0.001):
         qs = []
@@ -53,7 +56,7 @@ class World:
         return qs
 
 
-def soak(seed, epochs=200, n=8):
+def soak(seed, epochs=200, n=8, chained=True):
     rng = random.Random(seed)
     st = State(p=Params(epochs_per_day=1))
     P = Fr(rng.randint(5, 50))
@@ -63,6 +66,8 @@ def soak(seed, epochs=200, n=8):
     w = World(rng)
     prev = None
     b = 1.0
+    from ballast.basket import ChainedReader
+    reader = ChainedReader(COMPS) if chained else None
     stats = dict(epochs=0, safe=0, crashes=0, liars=0)
     day_s0 = st.supply_S()
     for e in range(epochs):
@@ -106,7 +111,7 @@ def soak(seed, epochs=200, n=8):
             stats["liars"] += 1
         outage = {(n, ch) for n in VOL for ch in range(3) if rng.random() < 0.05}
         b = max(0.95, min(1.02, b * 2.718281828 ** rng.gauss(0, 0.003)))
-        rec, live = close_epoch_basket(st, COMPS, w.quotes(b, liars, outage), prev)
+        rec, live = close_epoch_basket(st, COMPS, w.quotes(b, liars, outage), prev, reader=reader)
         idx = live[0] if live else None
         if live:
             prev = live
@@ -118,7 +123,8 @@ def soak(seed, epochs=200, n=8):
         if idx is None:
             assert rec["s_minted"] == 0 and rec["b_minted"] == 0
         else:
-            assert abs(idx * b - 1) < 0.02, (seed, e, idx, b)   # reader recovers B's true price
+            # the reader recovers B's true price in basket units
+            assert abs(idx * b - 1) < 0.02, (seed, e, idx, b)
         stats["epochs"] += 1
         stats["safe"] += idx is None
     return stats
@@ -134,7 +140,7 @@ def test_soak_basket(seeds=20):
             f"{tot['safe']} safe-mode epochs; reader within 2% of B's true price every live epoch")
 
 
-def test_bank_run_in_crisis(seed=1):
+def test_bank_run_in_crisis(seed=1, chained=True):
     rng = random.Random(seed)
     st = State(p=Params(epochs_per_day=1))
     users = [f"u{i}" for i in range(50)]
@@ -142,6 +148,8 @@ def test_bank_run_in_crisis(seed=1):
                {**{u: 100 * UNIT for u in users}, "mm": 10**6 * UNIT}, price=Fr(10))
     w = World(rng)
     prev, log = None, []
+    from ballast.basket import ChainedReader
+    reader = ChainedReader(COMPS) if chained else None
     for e in range(30):
         st.order_buy_S("mm", 10**4 * UNIT, Fr(99, 10)); st.order_sell_S("mm", 10**4 * UNIT, Fr(101, 10))
         st.order_buy_S("mm", 10 * UNIT, Fr(10)); st.order_sell_S("mm", 10 * UNIT, Fr(10))
@@ -152,7 +160,7 @@ def test_bank_run_in_crisis(seed=1):
             crash = ("USD", 0.7)
         w.step(crash)
         b = 0.97 if 10 <= e < 15 else 1.0
-        rec, live = close_epoch_basket(st, COMPS, w.quotes(b), prev)
+        rec, live = close_epoch_basket(st, COMPS, w.quotes(b), prev, reader=reader)
         if live:
             prev = live
         log.append((e, live is not None, rec.get("exit_filled_B", 0) / UNIT, sum(st.exit_q.values()) / UNIT))
