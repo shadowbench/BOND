@@ -63,22 +63,23 @@ def component_price(quotes):
     return m, sum(d for _, d in agree), len(iss)
 
 
-def capped(weights: dict) -> dict:
-    """Renormalise to 1, then cap each at CAP and redistribute (water-filling)."""
+def capped(weights: dict, cap: float = None) -> dict:
+    """Renormalise to 1, then cap each at `cap` (default CAP) and redistribute (water-filling)."""
+    CAPv = CAP if cap is None else cap
     w = {k: v for k, v in weights.items() if v > 0}
     tot = sum(w.values())
     w = {k: v / tot for k, v in w.items()}
-    if CAP * len(w) < 1:          # too few components to respect the cap: equal weights
+    if CAPv * len(w) < 1:          # too few components to respect the cap: equal weights
         return {k: 1 / len(w) for k in w}
     fixed = {}
     while True:
         free = {k: v for k, v in w.items() if k not in fixed}
-        room = 1 - CAP * len(fixed)
+        room = 1 - CAPv * len(fixed)
         s = sum(free.values())
-        over = [k for k, v in free.items() if v / s * room > CAP + 1e-12]
+        over = [k for k, v in free.items() if v / s * room > CAPv + 1e-12]
         if not over:
             out = {k: v / s * room for k, v in free.items()}
-            out.update({k: CAP for k in fixed})
+            out.update({k: CAPv for k in fixed})
             return out
         for k in over:
             fixed[k] = True
@@ -98,8 +99,9 @@ def trimmed_mean(xs, ws, trim=TRIM):
     return num / den
 
 
-def basket_index(components, quotes):
-    """(index, info) or (None, info) in safe mode."""
+def basket_index(components, quotes, weights=None, cap=None):
+    """(index, info) or (None, info) in safe mode. `weights`/`cap` override the
+    target weights and the per-member cap (used by the Bridge)."""
     byc = {}
     for q in quotes:
         byc.setdefault(q.component, []).append(q)
@@ -108,28 +110,73 @@ def basket_index(components, quotes):
         r = component_price(byc.get(c.name, []))
         if r is not None:
             live[c.name] = (c, r)
-    target = capped({c.name: c.weight for c in components})
+    tw = weights if weights is not None else {c.name: c.weight for c in components}
+    target = capped(tw, cap)
     live_w = sum(target[k] for k in live)
     info = {"live": sorted(live), "live_weight": live_w}
     if live_w < MIN_LIVE:
         return None, info
-    w = capped({k: target[k] for k in live})
+    w = capped({k: target[k] for k in live}, cap)
     rel = [log(r[0] / c.base) for c, r in live.values()]
     idx = exp(trimmed_mean(rel, [w[k] for k in live]))
     info["weights"] = w
     info["depth"] = {k: r[1] for k, (c, r) in live.items()}
+    info["rel"] = {k: r[0] / c.base for k, (c, r) in live.items()}
     return idx, info
 
 
-JUMP = 0.01      # max index move per epoch before safe mode
+JUMP = 0.01      # index move per epoch above which the move must be broad
+BROAD = 0.75     # share of weight that must move with a large jump
 
 
-def guarded_index(prev, idx):
-    """Safe mode (None) if the index jumps more than JUMP in one epoch.
-    An honest trimmed index of a broad basket moves far less than this in a day."""
+def guarded_index(prev, idx, prev_info=None, info=None):
+    """Safe mode (None) on a large jump that is not broad.
+
+    When B itself gains or loses value, every component's price in B moves
+    together; manipulating or crashing a few components moves only those. So a
+    jump above JUMP stands only if components holding BROAD of the weight moved
+    the same way by at least half as much. Otherwise the epoch is safe mode."""
     if idx is None or prev is None:
         return idx
-    return None if abs(idx / prev - 1) > JUMP else idx
+    D = log(idx / prev)
+    if abs(D) <= JUMP:
+        return idx
+    if not prev_info or not info or "rel" not in prev_info:
+        return None
+    w = info["weights"]
+    with_it = sum(w[k] for k in info["rel"] if k in prev_info["rel"]
+                  and log(info["rel"][k] / prev_info["rel"][k]) * D > 0
+                  and abs(log(info["rel"][k] / prev_info["rel"][k])) >= abs(D) / 2)
+    return idx if with_it >= BROAD else None
+
+
+def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None):
+    """Close one Bond epoch with the basket as the unit.
+
+    Quotes are B per unit of each component, so B's price in basket units is
+    1 / index. Safe mode (no quorum, jump, stale auction) mints nothing, exactly
+    as in close_epoch_anchored. When exits_cap_value is given, the stabilizer's
+    daily caps are scaled by action_scale. `prev` is the (index, info) of the
+    last live epoch, or None. Returns (record, (index, info) or None).
+    """
+    from ballast.protocol import UNIT
+    idx, info = basket_index(components, quotes)
+    idx = guarded_index(prev[0] if prev else None, idx, prev[1] if prev else None, info)
+    if idx is None or st.epochs_since_trade >= st.p.stale_epochs:
+        rec = st.close_epoch_anchored([])      # empty readings -> safe mode path
+        rec["basket"] = None
+        return rec, None
+    scale = action_scale(info, exits_cap_value) if exits_cap_value else 1.0
+    saved = (st.p.g_ppm_per_day, st.p.e_ppm_per_day)
+    object.__setattr__(st.p, "g_ppm_per_day", int(saved[0] * scale))
+    object.__setattr__(st.p, "e_ppm_per_day", int(saved[1] * scale))
+    try:
+        rec = st.close_epoch_auction(max(1, int(UNIT / idx)))
+    finally:
+        object.__setattr__(st.p, "g_ppm_per_day", saved[0])
+        object.__setattr__(st.p, "e_ppm_per_day", saved[1])
+    rec.update(basket=idx, anchor=idx, action_scale=scale)
+    return rec, (idx, info)
 
 
 def action_scale(info, exits_cap_value, blocks_per_epoch=7200, max_profit_share=0.001):
@@ -158,3 +205,58 @@ def action_scale(info, exits_cap_value, blocks_per_epoch=7200, max_profit_share=
     a /= got ** 2
     allowed = 4 * a * max_profit_share
     return min(1.0, allowed / exits_cap_value) if exits_cap_value > 0 else 1.0
+
+
+class Bridge:
+    """From a reference currency to the full basket, with no vote and no jump.
+
+    Each member's weight is its final weight times its eligibility, the share of
+    the required depth its agreeing markets reach (capped at 1). The deepest
+    member takes the remaining weight and is exempt from the cap until others
+    are deep enough. Weights move at most STEP per epoch, and the index is
+    chain-linked: when weights change, a multiplier keeps its level continuous.
+    """
+    STEP = 0.001
+
+    def __init__(self, components, d_req):
+        self.components, self.d_req = components, d_req
+        self.final = {c.name: c.weight for c in components}
+        self.w = None
+        self.k = 1.0
+        self.last = None
+        self.last_quotes = None
+
+    def _target(self, depths):
+        deepest = max(depths, key=depths.get)
+        t = {k: self.final[k] * min(1.0, depths.get(k, 0.0) / self.d_req)
+             for k in self.final if k != deepest}
+        t[deepest] = 1.0 - sum(t.values())
+        return t
+
+    def index(self, quotes):
+        byc = {}
+        for q in quotes:
+            byc.setdefault(q.component, []).append(q)
+        depths = {}
+        for c in self.components:
+            r = component_price(byc.get(c.name, []))
+            depths[c.name] = r[1] if r else 0.0
+        t = self._target(depths)
+        if self.w is None:
+            new = t
+        else:
+            new = {k: self.w[k] + max(-self.STEP, min(self.STEP, t[k] - self.w[k])) for k in t}
+            s = sum(new.values()); new = {k: v / s for k, v in new.items()}
+        cap = max(CAP, max(new.values()))
+        if self.w is not None and new != self.w and self.last is not None:
+            raw_prev, _ = basket_index(self.components, self.last_quotes, new, cap)
+            if raw_prev:
+                self.k = self.last / raw_prev        # chain-link at the change
+        raw, info = basket_index(self.components, quotes, new, cap)
+        self.w = new
+        if raw is None:
+            return None, info
+        idx = self.k * raw
+        self.last, self.last_quotes = idx, quotes
+        info["bridge_weights"] = new
+        return idx, info
