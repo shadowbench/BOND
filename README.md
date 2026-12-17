@@ -12,6 +12,6 @@ Money with no issuer and no collateral that cannot die of panic.
 
 Run the tests: `python3 -m tests.test_guarantees`
 
-Tests: `python3 -m tests.test_guarantees` , `python3 -m tests.test_auction` and `python3 -m tests.test_anchor`.
+Tests: `python3 -m tests.test_guarantees` , `python3 -m tests.test_auction`, `python3 -m tests.test_anchor` and `python3 -m tests.test_soak` (whole system, 12,000 random epochs).
 
 Status: research prototype. Only the price of B against the reference unit still comes from outside.

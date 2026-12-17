@@ -1,4 +1,4 @@
-"""Bond reference protocol, v0.5.
+"""Bond reference protocol, v0.6.
 
 A deterministic state machine for money with no issuer and no collateral.
 
@@ -143,7 +143,22 @@ class State:
 
     def run_auction(self):
         """Clear the epoch's batch auction; unfilled escrow goes back.
-        Returns the price (B per S) or None if nothing crossed."""
+        Returns the price (B per S) or None if nothing crossed.
+
+        Buyback: B in the reserve (unrefunded fees, rounding dust) bids for S
+        at up to 5% over the reference price; S bought is burned. This gives
+        S holders a cash flow that does not depend on growth."""
+        PROT = "__protocol__"
+        self.buyback_S = 0
+        ref = self.reference_price()
+        if self.reserve > 0 and ref > 0:
+            lim = ref * Fraction(105, 100)
+            q = int(Fraction(self.reserve) / lim)
+            if q > 0:
+                esc = -(-(q * lim).numerator // (q * lim).denominator)
+                esc = min(esc, self.reserve)
+                self.reserve -= esc
+                self.buys.append((PROT, q, lim, esc))
         pi, fills = clear([(w, q, l) for w, q, l, _ in self.buys], self.sells, self.last_price)
         for who, _, _, esc in self.buys:
             self.B[who] = self.B.get(who, 0) + esc
@@ -157,6 +172,8 @@ class State:
         self.reserve += -db_tot          # B dust: paid by buyers, not received by sellers
         self.auction_dust_S = -ds_tot    # S dust: burned
         self.buys, self.sells = [], []
+        self.reserve += self.B.pop(PROT, 0)        # unspent buyback B goes back
+        self.buyback_S = self.S.pop(PROT, 0)       # bought S is burned
         if pi is not None:
             self.last_price = pi
         if self.last_price > 0:            # an epoch without trades repeats the last price
@@ -186,7 +203,8 @@ class State:
             finally:
                 object.__setattr__(self.p, "g_ppm_per_day", saved[0])
                 object.__setattr__(self.p, "e_ppm_per_day", saved[1])
-            rec.update(anchor=None, anchor_reason=reason, auction_price=pi)
+            rec.update(anchor=None, anchor_reason=reason, auction_price=pi,
+                       auction_dust_S=self.auction_dust_S, buyback_S=self.buyback_S)
             return rec
         rec = self.close_epoch_auction(int(price * UNIT))
         rec.update(anchor=price, anchor_reason=reason)
@@ -202,6 +220,7 @@ class State:
         rec = self.close_epoch(price_S, price_B)
         rec["auction_price"] = pi
         rec["auction_dust_S"] = self.auction_dust_S
+        rec["buyback_S"] = self.buyback_S
         return rec
 
     # ---------------- epoch close ----------------
