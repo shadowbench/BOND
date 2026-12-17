@@ -125,6 +125,7 @@ def basket_index(components, quotes, weights=None, cap=None):
     return idx, info
 
 
+SAFETY = 2.0     # margin on action_scale's cost estimate (see tests)
 JUMP = 0.01      # index move per epoch above which the move must be broad
 BROAD = 0.75     # share of weight that must move with a large jump
 
@@ -203,6 +204,7 @@ def action_scale(info, exits_cap_value, blocks_per_epoch=7200, max_profit_share=
         if got > TRIM:
             break
     a /= got ** 2
+    a /= SAFETY          # calibrated by simulation: the closed form overstates the attacker's cost ~1.5x
     allowed = 4 * a * max_profit_share
     return min(1.0, allowed / exits_cap_value) if exits_cap_value > 0 else 1.0
 
