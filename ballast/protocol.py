@@ -24,6 +24,8 @@ Rounding dust always goes to the reserve, never to an account.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
+from fractions import Fraction
+from .auction import clear
 
 UNIT = 10**6
 
@@ -62,23 +64,29 @@ class State:
     ep_filled: dict = field(default_factory=dict)  # account -> B filled this episode
     ep_start: int = -1     # epoch the current episode began (-1: none)
     vest: list = field(default_factory=list)  # [account, total, released, start_epoch]
+    buys: list = field(default_factory=list)  # (who, S wanted, max B per S, B escrowed)
+    sells: list = field(default_factory=list) # (who, S escrowed, min B per S)
+    last_price: Fraction = Fraction(0)        # last auction price, B per S
     log: list = field(default_factory=list)
 
     # ---------------- supplies ----------------
     def supply_B(self) -> int:
-        return sum(self.B.values()) + sum(self.exit_q.values()) + self.pool + self.reserve
+        return (sum(self.B.values()) + sum(self.exit_q.values()) + self.pool + self.reserve
+                + sum(e for _, _, _, e in self.buys))
 
     def supply_S(self) -> int:
         return (sum(self.S.values()) + sum(self.entry_q.values()) + self.ep_pool
-                + sum(t - r for _, t, r, _ in self.vest))
+                + sum(t - r for _, t, r, _ in self.vest) + sum(x for _, x, _ in self.sells))
 
     # ---------------- genesis ----------------
-    def genesis(self, B: dict, S: dict):
+    def genesis(self, B: dict, S: dict, price=None):
         if self.supply_B() or self.supply_S():
             raise ProtocolError("genesis twice")
         self.B = {k: int(v) for k, v in B.items() if v}
         self.S = {k: int(v) for k, v in S.items() if v}
         self.s_day_start, self.b_day_start = self.supply_S(), self.supply_B()
+        if price is not None:
+            self.last_price = Fraction(price)   # opening reference, B per S
 
     # ---------------- user actions ----------------
     def transfer(self, frm: str, to: str, amount: int):
@@ -112,6 +120,53 @@ class State:
     def cancel_entry(self, who: str):
         amt = self.entry_q.pop(who, 0)
         self.S[who] = self.S.get(who, 0) + amt
+
+    def order_buy_S(self, who: str, q: int, max_price):
+        q, lim = int(q), Fraction(max_price)
+        esc = -(-(q * lim).numerator // (q * lim).denominator)
+        if q <= 0 or lim <= 0 or self.B.get(who, 0) < esc:
+            raise ProtocolError("bad buy order")
+        self.B[who] -= esc
+        self.buys.append((who, q, lim, esc))
+
+    def order_sell_S(self, who: str, s: int, min_price):
+        s = int(s)
+        if s <= 0 or self.S.get(who, 0) < s or Fraction(min_price) <= 0:
+            raise ProtocolError("bad sell order")
+        self.S[who] -= s
+        self.sells.append((who, s, Fraction(min_price)))
+
+    def run_auction(self):
+        """Clear the epoch's batch auction; unfilled escrow goes back.
+        Returns the price (B per S) or None if nothing crossed."""
+        pi, fills = clear([(w, q, l) for w, q, l, _ in self.buys], self.sells, self.last_price)
+        for who, _, _, esc in self.buys:
+            self.B[who] = self.B.get(who, 0) + esc
+        for who, x, _ in self.sells:
+            self.S[who] = self.S.get(who, 0) + x
+        db_tot = ds_tot = 0
+        for who, (db, ds) in fills.items():
+            self.B[who] = self.B.get(who, 0) + db
+            self.S[who] = self.S.get(who, 0) + ds
+            db_tot += db; ds_tot += ds
+        self.reserve += -db_tot          # B dust: paid by buyers, not received by sellers
+        self.auction_dust_S = -ds_tot    # S dust: burned
+        self.buys, self.sells = [], []
+        if pi is not None:
+            self.last_price = pi
+        return pi
+
+    def close_epoch_auction(self, price_B: int = UNIT):
+        """v0.3 close: the S price comes from the protocol's own auction,
+        times the one external input, B's price in REF."""
+        pi = self.run_auction()
+        if self.last_price <= 0:
+            raise ProtocolError("no auction price yet")
+        price_S = max(1, int(self.last_price * price_B))
+        rec = self.close_epoch(price_S, price_B)
+        rec["auction_price"] = pi
+        rec["auction_dust_S"] = self.auction_dust_S
+        return rec
 
     # ---------------- epoch close ----------------
     def close_epoch(self, price_S: int, price_B: int = UNIT):

@@ -2,7 +2,8 @@
 
 Money with no issuer and no collateral that cannot die of panic.
 
-- `ballast/protocol.py`: reference state machine, v0.2 (two tokens, daily epochs, episode settlement with vesting,
+- `ballast/auction.py`: uniform-price batch auction that prices S inside the protocol (v0.3).
+- `ballast/protocol.py`: reference state machine, v0.3 (two tokens, daily epochs, episode settlement with vesting,
   pro-rata exits, S mint capped at 2%/day, fee refunds capped at fees paid).
 - `tests/test_guarantees.py`: property tests of the eight guarantees on 100-300 random
   adversarial runs each. Results in `results_guarantees.txt`.
@@ -10,4 +11,6 @@ Money with no issuer and no collateral that cannot die of panic.
 
 Run the tests: `python3 -m tests.test_guarantees`
 
-Status: research prototype. The price feed (anchor) is still an external input.
+Tests: `python3 -m tests.test_guarantees` and `python3 -m tests.test_auction`.
+
+Status: research prototype. Only the price of B against the reference unit still comes from outside.
