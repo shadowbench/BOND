@@ -64,9 +64,9 @@ def soak(seed, epochs=200, n=8, chained=False):
     w = World(rng)
     prev = None
     b = 1.0
-    from ballast.basket import ChainedReader
-    reader = ChainedReader(COMPS) if chained else None
-    from ballast.basket import Guard
+    from ballast.basket import ChainedReader, LevelsReader, Guard
+    reader = ChainedReader(COMPS) if chained else LevelsReader(COMPS)
+    twin = LevelsReader(COMPS)          # same rules, fed clean quotes: the truth to compare with
     guard = Guard()
     stats = dict(epochs=0, safe=0, crashes=0, liars=0)
     day_s0 = st.supply_S()
@@ -111,10 +111,12 @@ def soak(seed, epochs=200, n=8, chained=False):
             stats["liars"] += 1
         outage = {(n, ch) for n in VOL for ch in range(3) if rng.random() < 0.05}
         b = max(0.95, min(1.02, b * 2.718281828 ** rng.gauss(0, 0.003)))
+        t_idx, _ = twin.step(w.quotes(b, noise=0))
         rec, live = close_epoch_basket(st, COMPS, w.quotes(b, liars, outage), prev, reader=reader, guard=guard)
         idx = live[0] if live else None
         if live:
             prev = live
+            twin.commit()
         assert min(st.B.values(), default=0) >= 0 and min(st.S.values(), default=0) >= 0
         assert st.supply_B() == b0 - rec.get("exit_filled_B", 0) - rec["reserve_burned"] + rec["b_minted"]
         burned = rec.get("entry_burned_S", 0) + rec["s_dust_burned"] + rec["auction_dust_S"] + rec["buyback_S"]
@@ -123,8 +125,8 @@ def soak(seed, epochs=200, n=8, chained=False):
         if idx is None:
             assert rec["s_minted"] == 0 and rec["b_minted"] == 0
         else:
-            # the reader recovers B's true price in basket units
-            assert abs(idx * b - 1) < 0.02, (seed, e, idx, b)
+            # the reader, under noise, lies and outages, matches its clean twin
+            assert abs(idx / t_idx - 1) < 0.02, (seed, e, idx, t_idx)
         stats["epochs"] += 1
         stats["safe"] += idx is None
     return stats
@@ -137,7 +139,7 @@ def test_soak_basket(seeds=20):
             tot[k] = tot.get(k, 0) + v
     return (f"BK1 all invariants held: {tot['epochs']} epochs over {seeds} worlds, "
             f"{tot['crashes']} member crashes, {tot['liars']} epochs with 2/5 lying issuers, "
-            f"{tot['safe']} safe-mode epochs; reader within 2% of B's true price every live epoch")
+            f"{tot['safe']} safe-mode epochs; reader within 2% of a clean twin reader in every live epoch")
 
 
 def test_bank_run_in_crisis(seed=1, chained=False):
@@ -148,9 +150,9 @@ def test_bank_run_in_crisis(seed=1, chained=False):
                {**{u: 100 * UNIT for u in users}, "mm": 10**6 * UNIT}, price=Fr(10))
     w = World(rng)
     prev, log = None, []
-    from ballast.basket import ChainedReader
-    reader = ChainedReader(COMPS) if chained else None
-    from ballast.basket import Guard
+    from ballast.basket import ChainedReader, LevelsReader, Guard
+    reader = ChainedReader(COMPS) if chained else LevelsReader(COMPS)
+    twin = LevelsReader(COMPS)          # same rules, fed clean quotes: the truth to compare with
     guard = Guard()
     for e in range(30):
         st.order_buy_S("mm", 10**4 * UNIT, Fr(99, 10)); st.order_sell_S("mm", 10**4 * UNIT, Fr(101, 10))

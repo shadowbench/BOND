@@ -39,9 +39,10 @@ class Reading:
 
 
 def _median(xs):
+    """Lower median: with an even count, one of the values, never a midpoint,
+    so two readings (one honest, one lying) cannot land halfway (finding 9)."""
     xs = sorted(xs)
-    n = len(xs)
-    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+    return xs[(len(xs) - 1) // 2]
 
 
 def anchor_price(readings, quorum=QUORUM, max_spread=MAX_SPREAD):
@@ -51,14 +52,23 @@ def anchor_price(readings, quorum=QUORUM, max_spread=MAX_SPREAD):
     within each dollar issuer, the median across chains; then the median
     across issuers, one vote each. A broken chain is outvoted inside every
     issuer it hosts; a broken issuer is one vote among several."""
-    per_issuer = {}
-    seen = set()
+    per_src = {}
     for r in readings:
-        if not r.proof_ok or r.price <= 0 or (r.chain, r.issuer) in seen:
-            continue                     # unproven, or a copy of a counted source
-        seen.add((r.chain, r.issuer))
-        per_issuer.setdefault(r.issuer, []).append(Fraction(r.price))
-    votes = sorted(_median(v) for v in per_issuer.values())
+        if not r.proof_ok or r.price <= 0:
+            continue                     # unproven
+        per_src.setdefault((r.chain, r.issuer), []).append(Fraction(r.price))
+    per_issuer = {}
+    for (chain, issuer), ps in per_src.items():
+        # several readings for one (chain, issuer): their median, not whichever
+        # arrived first, so a thin pool submitted early cannot replace a deep one
+        per_issuer.setdefault(issuer, []).append(_median(ps))
+    votes = []
+    for ps in per_issuer.values():
+        m = _median(ps)
+        # within an issuer, a majority of its chains must agree with its median
+        if 2 * sum(1 for x in ps if abs(x - m) <= max_spread * m) > len(ps):
+            votes.append(m)
+    votes = sorted(votes)
     if len(votes) < quorum:
         return None, f"safe mode: {len(votes)} issuers with verified readings < quorum {quorum}"
 

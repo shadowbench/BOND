@@ -21,9 +21,15 @@ Index > 1 means the basket costs more B than at genesis: B is weak.
 from __future__ import annotations
 from dataclasses import dataclass
 from math import log, exp
-from statistics import median
+
+def median(xs):
+    """Lower median: with an even count, an actual value, never a midpoint
+    (red-team finding 4: one lying chain of two moved every issuer halfway)."""
+    xs = sorted(xs)
+    return xs[(len(xs) - 1) // 2]
 
 QUORUM = 3
+CHAINS = 3       # chains each issuer is configured on; a majority must agree
 AGREE = 0.02
 CAP = 0.20
 TRIM = 0.25
@@ -47,20 +53,35 @@ class Component:
     base: float       # B per unit at genesis
 
 
-def component_price(quotes):
-    """(price, agreeing_depth, n_issuers) or None."""
+def component_price(quotes, chains=CHAINS):
+    """(price, agreeing_depth, n_issuers, issuer_chain_depths) or None.
+
+    Within each issuer, a majority of its *configured* chains must quote and
+    agree within AGREE of the issuer's (lower) median, else the issuer is out.
+    Across issuers: quorum, lower median, majority agreement as before."""
+    need = chains // 2 + 1
     by_issuer = {}
     for q in quotes:
         if q.proof_ok and q.price > 0:
-            by_issuer.setdefault(q.issuer, []).append(q)
-    if len(by_issuer) < QUORUM:
+            by_issuer.setdefault(q.issuer, {}).setdefault(q.chain, []).append(q)
+    iss = {}
+    for i, chs in by_issuer.items():
+        per_chain = {c: (median([q.price for q in qs]), max(q.depth for q in qs)) for c, qs in chs.items()}
+        if len(per_chain) < need:
+            continue
+        m_i = median([p for p, _ in per_chain.values()])
+        ok = [(p, d) for p, d in per_chain.values() if abs(p / m_i - 1) <= AGREE]
+        if len(ok) < need:
+            continue
+        iss[i] = (m_i, [d for _, d in ok])
+    if len(iss) < QUORUM:
         return None
-    iss = {i: (median(q.price for q in qs), sum(q.depth for q in qs)) for i, qs in by_issuer.items()}
-    m = median(p for p, _ in iss.values())
-    agree = [(p, d) for p, d in iss.values() if abs(p / m - 1) <= AGREE]
+    m = median([p for p, _ in iss.values()])
+    agree = {i: v for i, v in iss.items() if abs(v[0] / m - 1) <= AGREE}
     if 2 * len(agree) <= len(iss):
         return None
-    return m, sum(d for _, d in agree), len(iss)
+    depth = sum(sum(ds) for _, ds in agree.values())
+    return m, depth, len(iss), {i: ds for i, (_, ds) in agree.items()}
 
 
 def capped(weights: dict, cap: float = None) -> dict:
@@ -121,8 +142,21 @@ def basket_index(components, quotes, weights=None, cap=None):
     idx = exp(trimmed_mean(rel, [w[k] for k in live]))
     info["weights"] = w
     info["depth"] = {k: r[1] for k, (c, r) in live.items()}
+    info["cheapest"] = {k: cheapest_majority_cost(r[3]) for k, (c, r) in live.items()}
     info["rel"] = {k: r[0] / c.base for k, (c, r) in live.items()}
+    info["price"] = {k: r[0] for k, (c, r) in live.items()}
     return idx, info
+
+
+def cheapest_majority_cost(issuer_chain_depths, chains=CHAINS):
+    """Depth an attacker must move to control a component's median, counted
+    the way the medians count: the shallowest majority of chains within each
+    of the shallowest majority of issuers (finding 8: depth-weighted halves
+    overstated the cost up to 833x)."""
+    need_c = chains // 2 + 1
+    costs = sorted(sum(sorted(ds)[:need_c]) for ds in issuer_chain_depths.values())
+    n_iss = len(costs)
+    return sum(costs[:n_iss // 2 + 1])
 
 
 SAFETY = 2.0     # margin on action_scale's cost estimate (see tests)
@@ -160,26 +194,96 @@ class Guard:
     safe mode forever. Holding a manipulated level for CONFIRM epochs earns
     nothing (safe mode mints nothing) and costs the attacker every block.
     """
-    CONFIRM = 3
-    TOL = 0.01      # a new level must hold within 1% for CONFIRM epochs (0.2% locked up 113 real days)
+    CONFIRM = 3     # M: epochs, among the last N, at this level
+    WINDOW = 5      # N
+    TOL = 0.01
 
     def __init__(self):
-        self.pending, self.count = None, 0
+        self.recent = []
 
     def check(self, prev_idx, idx, prev_info, info):
+        """M of N, not M in a row: an attacker who nudges the index once every
+        few epochs can no longer keep resetting the count (finding 6). To keep
+        the protocol in safe mode he must hold false levels in most epochs."""
         if idx is None:
             return None
+        self.recent = (self.recent + [idx])[-self.WINDOW:]
         if guarded_index(prev_idx, idx, prev_info, info) is not None:
-            self.pending, self.count = None, 0
             return idx
-        if self.pending is not None and abs(idx / self.pending - 1) <= self.TOL:
-            self.count += 1
-        else:
-            self.pending, self.count = idx, 1
-        if self.count >= self.CONFIRM:
-            self.pending, self.count = None, 0
+        if sum(1 for x in self.recent if abs(x / idx - 1) <= self.TOL) >= self.CONFIRM:
             return idx
         return None
+
+
+class LevelsReader:
+    """The levels index with periodic rebasing (red-team finding 5).
+
+    The trimmed mean protects only while honest members sit close together
+    relative to their bases; over years they drift apart, and a crash or a
+    manipulation in less than a quarter of the weight could then move the
+    index by several percent. Every REBASE epochs each member's base is reset
+    to the median, over the last WINDOW live epochs, of its price divided by
+    the index, so members start again close together and the level carries
+    on. A rebase takes medians over many epochs, so a short manipulation does
+    not enter it, and a member whose base was inflated by a long one sits in
+    the trimmed tail once released, without moving the index.
+    """
+    REBASE = 0      # 0 = never. Rebasing (tested at 10) cut a one-epoch push on 18% of
+                    # the weight to a 0.40% median move, but locked in a slow creep: 8% of
+                    # the drift stayed 200 epochs after release. A locked-in drift costs the
+                    # attacker nothing to keep, so Bond does not rebase (open problem).
+    WINDOW = 10
+    CARRY = 3       # a member missing for up to this many epochs keeps its last price
+
+    def __init__(self, components):
+        self.components = list(components)
+        self.bases = {c.name: c.base for c in components}
+        self.hist = []          # (prices, index) of accepted epochs
+        self.n = 0
+        self._cand = None
+        self.last = {}          # name -> (price, epochs since seen)
+
+    def step(self, quotes):
+        """An outage that drops a member would change which members the trim
+        keeps and move the index; a member missing for at most CARRY epochs
+        keeps its last price instead (with zero depth, so thin-market scaling
+        treats it as unprotected)."""
+        comps = [Component(c.name, c.weight, self.bases[c.name]) for c in self.components]
+        seen = {q.component for q in quotes}
+        live = set()
+        byc = {}
+        for q in quotes:
+            byc.setdefault(q.component, []).append(q)
+        for c in self.components:
+            if component_price(byc.get(c.name, [])) is not None:
+                live.add(c.name)
+        extra = []
+        for c in self.components:
+            if c.name not in live and c.name in self.last and self.last[c.name][1] < self.CARRY:
+                p = self.last[c.name][0]
+                extra += [Quote(c.name, f"carry{i}", f"carry{ch}", p, 0.0) for i in range(QUORUM) for ch in range(CHAINS)]
+                quotes = [q for q in quotes if q.component != c.name]
+        idx, info = basket_index(comps, list(quotes) + extra)
+        self._live = live
+        self._cand = (idx, dict(info.get("price", {}))) if idx is not None else None
+        return idx, info
+
+    def commit(self):
+        if not self._cand:
+            return
+        idx, prices = self._cand
+        for k, p in prices.items():
+            if k in self._live:
+                self.last[k] = (p, 0)
+            elif k in self.last:
+                self.last[k] = (self.last[k][0], self.last[k][1] + 1)
+        self.hist = (self.hist + [(prices, idx)])[-self.WINDOW:]
+        self.n += 1
+        if self.REBASE and self.n % self.REBASE == 0 and len(self.hist) >= self.WINDOW:
+            for c in self.components:
+                xs = [p[c.name] / i for p, i in self.hist if c.name in p]
+                if len(xs) * 2 > self.WINDOW:
+                    self.bases[c.name] = median(xs)
 
 
 class ChainedReader:
@@ -254,7 +358,11 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
     from ballast.protocol import UNIT
     if reader is not None:
         idx, info = reader.step(quotes)
-        pinfo = {"rel": info.get("prev_rel", {})} if prev else None
+        pinfo = {"rel": info.get("prev_rel", {})} if isinstance(reader, ChainedReader) and prev else (prev[1] if prev else None)
+        if not isinstance(reader, ChainedReader) and prev and "price" in prev[1]:
+            # compare like with like: the guard reads price ratios, which do not depend on bases
+            pinfo = {"rel": prev[1]["price"]}
+            info = dict(info); info["rel"] = info.get("price", {})
     else:
         idx, info = basket_index(components, quotes)
         pinfo = prev[1] if prev else None
@@ -262,8 +370,9 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
         idx = guard.check(prev[0] if prev else None, idx, pinfo, info)
     else:
         idx = guarded_index(prev[0] if prev else None, idx, pinfo, info)
+    pi = st.run_auction()                    # first: this epoch's trade (or not) counts
     if idx is None or st.epochs_since_trade >= st.p.stale_epochs:
-        rec = st.close_epoch_anchored([])      # empty readings -> safe mode path
+        rec = st._close_safe(pi, "safe mode")
         rec["basket"] = None
         return rec, None
     scale = action_scale(info, exits_cap_value) if exits_cap_value else 1.0
@@ -271,7 +380,7 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
     object.__setattr__(st.p, "g_ppm_per_day", int(saved[0] * scale))
     object.__setattr__(st.p, "e_ppm_per_day", int(saved[1] * scale))
     try:
-        rec = st.close_epoch_auction(max(1, int(UNIT / idx)))
+        rec = st._close_live(pi, max(1, int(UNIT / idx)))
     finally:
         object.__setattr__(st.p, "g_ppm_per_day", saved[0])
         object.__setattr__(st.p, "e_ppm_per_day", saved[1])
@@ -299,7 +408,7 @@ def action_scale(info, exits_cap_value, blocks_per_epoch=7200, max_profit_share=
     for k in order:
         # majority of agreeing depth must be moved: assume half the agreeing depth
         # to move the index by D using components of total weight W>TRIM, each moves by D/W
-        a_k = blocks_per_epoch * (dep[k] / 2) / 8
+        a_k = blocks_per_epoch * info.get("cheapest", {}).get(k, dep[k] / 2) / 8
         a += a_k
         got += w[k]
         if got > TRIM:

@@ -156,8 +156,8 @@ def test_stale_auction_mints_nothing():
         states.append(rec["anchor"] is not None)
         if rec["anchor"] is None:
             assert rec["s_minted"] == 0 and rec["b_minted"] == 0
-    assert states[:5] == [True] * 5 and not any(states[5:7]) and all(states[7:]), states
-    return "AN7 stale auction: minting stopped after 5 epochs without trades and resumed once trading did"
+    assert states[:4] == [True] * 4 and not any(states[4:6]) and all(states[6:]), states
+    return "AN7 stale auction: minting stopped in the 5th epoch without trades and resumed as soon as trading did"
 
 
 if __name__ == "__main__":

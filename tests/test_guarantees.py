@@ -156,41 +156,42 @@ def test_no_wash_profit():
 
 
 
-# ---------- T2c: when you ask to leave inside an episode does not matter ----------
-def test_episode_fairness():
-    """Requests arrive at random epochs of one episode while S's price moves
-    (often crashing). At settlement every account gets the same S per B
-    exited, up to one micro-unit of rounding."""
+# ---------- T2c (v0.8): every exit is paid at its own epoch's price ----------
+def test_own_price_exits():
+    """Each fill is paid in S at the reference price of the epoch it is filled,
+    so no exiter can take S from another (red-team finding 7). When S's price
+    falls, a later fill gets at least as many S per B as an earlier one: running
+    first never pays."""
     worst = 0.0
-    n_settle = 0
+    checked = 0
     for seed in range(N_RUNS):
         rng = random.Random(60_000 + seed)
         st = random_state(rng, n=8, epd=rng.choice([1, 4]))
         price = rng.randint(5 * UNIT, 50 * UNIT)
+        last_rate = None
         for _ in range(40):
             for a in rng.sample(list(st.B), rng.randint(0, 3)):
                 try:
                     st.request_exit(a, rng.randint(1, max(1, st.B[a] // 3)))
                 except ProtocolError:
                     pass
-            price = max(UNIT // 100, price * rng.randint(70, 110) // 100)  # drifts down
+            price = max(UNIT // 100, price * rng.randint(70, 100) // 100)  # falls or holds
+            before = {id(v): v[1] for v in st.vest}
+            q_before = dict(st.exit_q)
             rec = st.close_epoch(price, UNIT * 9 // 10)
-            if "episode_settled" in rec:
-                n_settle += 1
-                f = rec["episode_settled"]; pool = rec["episode_pool"]; tot = sum(f.values())
-                got = {}
-                for who, t, r, start in st.vest:
-                    if start == st.epoch:
-                        got[who] = got.get(who, 0) + t
-                # include already-released first epoch for 1-epoch vesting
-                for w in f:
-                    got.setdefault(w, 0)
-                ratios = [pool * f[w] // tot / f[w] for w in f if f[w] > 0]
-                if ratios:
-                    spread = (max(ratios) - min(ratios)) / max(ratios)
-                    worst = max(worst, spread)
-                    assert all(abs(pool * f[w] / tot - pool * f[w] // tot) < 1 for w in f)
-    return f"T2c episode fairness: {n_settle} episodes settled, max relative spread in S per B {worst:.1e}"
+            new = [v for v in st.vest if v[3] == st.epoch and id(v) not in before]
+            filled = rec.get("exit_filled_B", 0)
+            if filled:
+                got = sum(v[1] for v in new) + sum(v[2] for v in new if v[2])
+                assert got == rec["s_minted"], (seed, got, rec["s_minted"])
+                rate = rec["s_minted"] / filled           # S per B this epoch
+                assert abs(rate - UNIT / price) <= len(q_before) / filled + 1e-12, (seed, rate, UNIT / price)
+                if last_rate is not None:
+                    assert rate >= last_rate * (1 - 1e-6), (seed, "later fill got fewer S per B in a falling market")
+                last_rate = rate
+                checked += 1
+                worst = max(worst, abs(rate * price / UNIT - 1))
+    return f"T2c own-price exits: {checked} epochs of fills, each paid at its own price (worst rounding {worst:.1e}); later fills never worse in a falling market"
 
 
 # ---------- T5: exit-time bound ----------
@@ -248,32 +249,31 @@ def test_feed_damage_bound():
 
 
 
-# ---------- T7: dust cannot hold an episode open ----------
-def test_no_griefing():
-    """An attacker adds a sliver to the exit queue every epoch so the queue is
-    never empty. Episodes still settle as soon as the real queue is drained:
-    the griefer changes no episode's length by more than one epoch."""
+# ---------- T7 (v0.8): nobody's queue delays anybody's payout ----------
+def test_no_payout_delay():
+    """A whale keeps the exit queue full for hundreds of epochs. A small exiter
+    filled in epoch k starts receiving S in epoch k+1 regardless (red-team
+    finding 11: under episode pooling it waited for the whole episode)."""
     worst = 0
     for seed in range(100):
-        lengths = []
-        for grief in (False, True):
-            rng = random.Random(90_000 + seed)
-            st = random_state(rng, n=6, epd=rng.choice([1, 4]))
-            for a in list(st.B)[1:]:
-                st.request_exit(a, st.B[a] // 2)
-            first = None
-            for k in range(400 * st.p.epochs_per_day):
-                if grief:
-                    st.request_exit("a0", 1)
-                rec = st.close_epoch(rng.randint(UNIT // 100, UNIT), UNIT)
-                if "episode_settled" in rec:
-                    first = k
-                    break
-            lengths.append(first)
-        assert lengths[0] is not None and lengths[1] is not None, seed
-        worst = max(worst, lengths[1] - lengths[0])
-        assert lengths[1] - lengths[0] <= 1, (seed, lengths)
-    return f"T7 no griefing: a dust griefer delayed settlement by at most {worst} epoch(s)"
+        rng = random.Random(90_000 + seed)
+        st = random_state(rng, n=6, epd=rng.choice([1, 4]))
+        whale, small = list(st.B)[0], list(st.B)[1]
+        st.request_exit(whale, st.B[whale])
+        st.request_exit(small, max(1, st.B[small] // 10))
+        first_fill = first_pay = None
+        for k in range(200):
+            s0 = st.S.get(small, 0)
+            rec = st.close_epoch(rng.randint(UNIT // 100, UNIT), UNIT)
+            if first_fill is None and any(v[0] == small for v in st.vest):
+                first_fill = k
+            if first_fill is not None and st.S.get(small, 0) > s0:
+                first_pay = k
+                break
+        assert first_fill is not None and first_pay is not None, seed
+        worst = max(worst, first_pay - first_fill)
+        assert first_pay - first_fill <= 1, (seed, first_fill, first_pay)
+    return f"T7 no payout delay: S reached a small exiter at most {worst} epoch(s) after its fill, whatever the whale did"
 
 
 # ---------- T4b: merchants earn, colluders do not ----------
@@ -316,6 +316,6 @@ def test_payee_rewards():
 
 if __name__ == "__main__":
     for t in [test_bounded_dilution, test_order_independence, test_equal_fill_ratio,
-              test_conservation, test_no_wash_profit, test_episode_fairness,
-              test_exit_time_bound, test_feed_damage_bound, test_no_griefing, test_payee_rewards]:
+              test_conservation, test_no_wash_profit, test_own_price_exits,
+              test_exit_time_bound, test_feed_damage_bound, test_no_payout_delay, test_payee_rewards]:
         print(t())
