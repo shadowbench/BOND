@@ -22,7 +22,7 @@ def digest(st, rec):
         "ep_filled": m(st.ep_filled), "ep_pool": str(st.ep_pool), "ep_start": str(st.ep_start),
         "reserve": str(st.reserve),
         "vest": sorted([w, str(t), str(r), str(s)] for w, t, r, s in st.vest),
-        "last_price": fs(st.last_price), "prices": [fs(p) for p in st.prices],
+        "last_price": fs(st.last_price), "ref": fs(st.ref), "prices": [fs(p) for p in st.prices],
         "since_trade": str(st.epochs_since_trade),
         "anchored": rec["anchor"] is not None, "s_minted": str(rec["s_minted"]),
         "b_minted": str(rec["b_minted"]), "refunded": str(rec["refunded"]),
