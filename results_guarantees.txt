@@ -1,0 +1,5 @@
+T1 bounded dilution: max daily S growth 2.0000% (cap 2%)
+T2 order independence: identical outcome under 4 shuffles, all runs
+T2b equal treatment: max fill-ratio spread 4.42e-07 (rounding only)
+T3 conservation: every B and S unit accounted for, every epoch
+T4 no wash profit: actor's best net from wash trading 0 micro-B (<= 0)
