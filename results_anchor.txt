@@ -1,0 +1,6 @@
+AN1 minority cannot move it: 2000 anchors all inside the honest range, 0 safe-mode epochs
+AN2 failed proofs and cloned sources ignored in every run
+AN3 issuer depeg: anchor held 1830 times, safe mode 170 times, never followed the broken issuer
+AN4 safe mode: 300 epochs below quorum, no S or B minted
+AN5 end to end: 40/40 epochs anchored despite an attacked market every third epoch; exit queue cleared
+AN6 real disagreement: issuers split 10% apart always gave safe mode

@@ -1,4 +1,4 @@
-"""Bond reference protocol, v0.4.
+"""Bond reference protocol, v0.5.
 
 A deterministic state machine for money with no issuer and no collateral.
 
@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from fractions import Fraction
 from .auction import clear
+from .anchor import anchor_price
 
 UNIT = 10**6
 
@@ -169,6 +170,27 @@ class State:
         if not xs:
             return self.last_price
         return xs[-1] if self.p.exit_price_rule == "max" else xs[len(xs) // 2]
+
+    def close_epoch_anchored(self, readings):
+        """v0.5 close: B's price in REF comes from proven market readings.
+        In safe mode (no quorum, or sources disagree) the epoch settles the
+        auction and refunds but mints nothing: no S for exits, no new B."""
+        price, reason = anchor_price(readings)
+        if price is None:
+            pi = self.run_auction()
+            saved = (self.p.g_ppm_per_day, self.p.e_ppm_per_day)
+            object.__setattr__(self.p, "g_ppm_per_day", 0)
+            object.__setattr__(self.p, "e_ppm_per_day", 0)
+            try:
+                rec = self.close_epoch(max(1, int(self.reference_price() * UNIT)), UNIT)
+            finally:
+                object.__setattr__(self.p, "g_ppm_per_day", saved[0])
+                object.__setattr__(self.p, "e_ppm_per_day", saved[1])
+            rec.update(anchor=None, anchor_reason=reason, auction_price=pi)
+            return rec
+        rec = self.close_epoch_auction(int(price * UNIT))
+        rec.update(anchor=price, anchor_reason=reason)
+        return rec
 
     def close_epoch_auction(self, price_B: int = UNIT):
         """v0.3 close: the S price comes from the protocol's own auction,

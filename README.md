@@ -2,6 +2,7 @@
 
 Money with no issuer and no collateral that cannot die of panic.
 
+- `ballast/anchor.py`: the anchor (v0.5): median of issuer medians over proven market readings, with safe mode.
 - `ballast/auction.py`: uniform-price batch auction that prices S inside the protocol (v0.3).
 - `ballast/protocol.py`: reference state machine, v0.3 (two tokens, daily epochs, episode settlement with vesting,
   pro-rata exits, S mint capped at 2%/day, fee refunds capped at fees paid).
@@ -11,6 +12,6 @@ Money with no issuer and no collateral that cannot die of panic.
 
 Run the tests: `python3 -m tests.test_guarantees`
 
-Tests: `python3 -m tests.test_guarantees` and `python3 -m tests.test_auction`.
+Tests: `python3 -m tests.test_guarantees` , `python3 -m tests.test_auction` and `python3 -m tests.test_anchor`.
 
 Status: research prototype. Only the price of B against the reference unit still comes from outside.
