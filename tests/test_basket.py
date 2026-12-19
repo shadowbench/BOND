@@ -10,6 +10,7 @@ Run: python3 -m tests.test_basket  (from the repo root)
 """
 import random
 from fractions import Fraction as Fr
+from tests._mm import beat, tick
 from bond.protocol import State, Params, UNIT, ProtocolError
 from bond.basket import Quote, Component, close_epoch_basket
 
@@ -96,9 +97,9 @@ def soak(seed, epochs=200, n=8, chained=False):
                                     P * Fr(rng.randint(90, 130), 100))
             except ProtocolError:
                 pass
-        st.order_buy_S("mm", 10**4 * UNIT, P * Fr(99, 100))
-        st.order_sell_S("mm", 10**4 * UNIT, P * Fr(101, 100))
-        st.order_buy_S("mm", 10 * UNIT, P); st.order_sell_S("mm", 10 * UNIT, P)
+        st.order_buy_S("mm", 10**4 * UNIT, tick(P * Fr(99, 100)))
+        st.order_sell_S("mm", 10**4 * UNIT, tick(P * Fr(101, 100)))
+        beat(st, "mm", P)
         assert (st.supply_B(), st.supply_S()) == (b0, s0)
         crash = None
         if rng.random() < 0.05:
@@ -156,7 +157,7 @@ def test_bank_run_in_crisis(seed=1, chained=False):
     guard = Guard()
     for e in range(30):
         st.order_buy_S("mm", 10**4 * UNIT, Fr(99, 10)); st.order_sell_S("mm", 10**4 * UNIT, Fr(101, 10))
-        st.order_buy_S("mm", 10 * UNIT, Fr(10)); st.order_sell_S("mm", 10 * UNIT, Fr(10))
+        beat(st, "mm", Fr(10))
         crash = None
         if e == 10:
             for u in users[:10]:

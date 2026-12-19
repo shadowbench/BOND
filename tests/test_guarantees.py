@@ -158,40 +158,42 @@ def test_no_wash_profit():
 
 # ---------- T2c (v0.8): every exit is paid at its own epoch's price ----------
 def test_own_price_exits():
-    """Each fill is paid in S at the reference price of the epoch it is filled,
-    so no exiter can take S from another (red-team finding 7). When S's price
-    falls, a later fill gets at least as many S per B as an earlier one: running
-    first never pays."""
+    """T2c (v0.9). An exit is a claim on B value, paid in daily tranches, each
+    converted to S at that epoch's price. Checks, every epoch: the S minted is
+    the value paid divided by this epoch's price (rounded down per claim); no
+    B value is created or lost (filled = paid + still owed + settled dust worth
+    under one micro-S per claim); and no claim is paid ahead of its schedule."""
     worst = 0.0
     checked = 0
     for seed in range(N_RUNS):
         rng = random.Random(60_000 + seed)
         st = random_state(rng, n=8, epd=rng.choice([1, 4]))
         price = rng.randint(5 * UNIT, 50 * UNIT)
-        last_rate = None
-        for _ in range(40):
+        filled_tot = paid_tot = 0
+        for _ in range(60):
             for a in rng.sample(list(st.B), rng.randint(0, 3)):
                 try:
                     st.request_exit(a, rng.randint(1, max(1, st.B[a] // 3)))
                 except ProtocolError:
                     pass
-            price = max(UNIT // 100, price * rng.randint(70, 100) // 100)  # falls or holds
-            before = {id(v): v[1] for v in st.vest}
-            q_before = dict(st.exit_q)
+            price = max(UNIT // 100, price * rng.randint(70, 105) // 100)
+            n_claims = len(st.vest)
             rec = st.close_epoch(price, UNIT * 9 // 10)
-            new = [v for v in st.vest if v[3] == st.epoch and id(v) not in before]
-            filled = rec.get("exit_filled_B", 0)
-            if filled:
-                got = sum(v[1] for v in new) + sum(v[2] for v in new if v[2])
-                assert got == rec["s_minted"], (seed, got, rec["s_minted"])
-                rate = rec["s_minted"] / filled           # S per B this epoch
-                assert abs(rate - UNIT / price) <= len(q_before) / filled + 1e-12, (seed, rate, UNIT / price)
-                if last_rate is not None:
-                    assert rate >= last_rate * (1 - 1e-6), (seed, "later fill got fewer S per B in a falling market")
-                last_rate = rate
+            filled_tot += rec["exit_filled_B"]
+            paid_tot += rec["claim_paid_B"]
+            owed = st.claims_B()
+            dust = filled_tot - paid_tot - owed
+            assert 0 <= dust <= (st.epoch + 1) * 8 * (price // UNIT + 1), (seed, dust)
+            if rec["claim_paid_B"]:
+                exact = rec["claim_paid_B"] * UNIT / price
+                assert exact - n_claims - 1 <= rec["s_minted"] <= exact + 1e-9, (seed, rec["s_minted"], exact)
+                worst = max(worst, abs(rec["s_minted"] / exact - 1))
                 checked += 1
-                worst = max(worst, abs(rate * price / UNIT - 1))
-    return f"T2c own-price exits: {checked} epochs of fills, each paid at its own price (worst rounding {worst:.1e}); later fills never worse in a falling market"
+            span = st.p.vest_days * st.p.epochs_per_day
+            for who, total, paid, start in st.vest:
+                assert paid <= total * min(span, max(0, st.epoch - start)) // span + 1, (seed, "ahead of schedule")
+    return (f"T2c own-price tranches: {checked} epochs of payments, each converted at that epoch's price "
+            f"(worst rounding {worst:.1e}); value conserved, nothing paid ahead of schedule")
 
 
 # ---------- T5: exit-time bound ----------

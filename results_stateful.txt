@@ -1,0 +1,6 @@
+.
+----------------------------------------------------------------------
+Ran 1 test in 28.024s
+
+OK
+STATEFUL: all invariants held over 3,000 generated sequences of up to 60 steps

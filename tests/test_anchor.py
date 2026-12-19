@@ -4,6 +4,7 @@ Run: python3 -m tests.test_anchor  (from the repo root)
 """
 import random
 from fractions import Fraction as Fr
+from tests._mm import beat, tick
 from bond.anchor import Reading, anchor_price
 from bond.protocol import State, Params, UNIT
 
@@ -94,7 +95,7 @@ def test_safe_mode_mints_nothing():
         st.genesis({"a": 10**8 * UNIT, "mm": 10**9 * UNIT}, {"a": 10**6 * UNIT, "mm": 10**6 * UNIT}, price=10)
         st.request_exit("a", rng.randint(1, 10**7) * UNIT)
         st.request_entry("a", rng.randint(1, 10**5) * UNIT)
-        st.order_buy_S("mm", 10 * UNIT, 10); st.order_sell_S("mm", 10 * UNIT, 10)
+        beat(st, "mm", 10)
         s0 = st.supply_S()
         readings = honest(rng, rng.randint(0, 2), Fr(1))          # below quorum
         rec = st.close_epoch_anchored(readings)
@@ -112,7 +113,7 @@ def test_anchored_end_to_end():
     st.request_exit("a", 10**6 * UNIT)
     anchored = 0
     for d in range(40):
-        st.order_buy_S("mm", 10 * UNIT, 10); st.order_sell_S("mm", 10 * UNIT, 10)
+        beat(st, "mm", 10)
         rd = market(rng, rng.sample(CHAINS, 4), rng.sample(ISSUERS, 3), Fr(98, 100))
         if d % 3 == 0:                                       # an attacked market
             rd.append(Reading("evil:B/USDC", "USDC", "evil", Fr(1, 100), True))
@@ -150,7 +151,7 @@ def test_stale_auction_mints_nothing():
     states = []
     for d in range(12):
         if d >= 6:                                    # trading resumes on day 6
-            st.order_buy_S("mm", 10 * UNIT, 10); st.order_sell_S("mm", 10 * UNIT, 10)
+            beat(st, "mm", 10)
         rd = market(rng, rng.sample(CHAINS, 4), rng.sample(ISSUERS, 3), Fr(1))
         rec = st.close_epoch_anchored(rd)
         states.append(rec["anchor"] is not None)

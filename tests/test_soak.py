@@ -10,6 +10,7 @@ Run: python3 -m tests.test_soak  (from the repo root)
 """
 import random
 from fractions import Fraction as Fr
+from tests._mm import beat, tick
 from bond.protocol import State, Params, UNIT, ProtocolError
 from bond.anchor import Reading
 
@@ -71,9 +72,9 @@ def soak(seed, epochs=300, n=8):
                                     P * Fr(rng.randint(90, 130), 100))
             except ProtocolError:
                 pass
-        st.order_buy_S("mm", 10**4 * UNIT, P * Fr(99, 100))
-        st.order_sell_S("mm", 10**4 * UNIT, P * Fr(101, 100))
-        st.order_buy_S("mm", 10 * UNIT, P); st.order_sell_S("mm", 10 * UNIT, P)
+        st.order_buy_S("mm", 10**4 * UNIT, tick(P * Fr(99, 100)))
+        st.order_sell_S("mm", 10**4 * UNIT, tick(P * Fr(101, 100)))
+        beat(st, "mm", P)
         assert (st.supply_B(), st.supply_S()) == (b0, s0), (seed, e, "actions created tokens")
         rec = st.close_epoch_anchored(readings(rng, Fr(rng.randint(97, 101), 100)))
         # --- invariants ---

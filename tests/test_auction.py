@@ -4,6 +4,7 @@ Run: python3 -m tests.test_auction  (from the repo root)
 """
 import random, copy
 from fractions import Fraction as Fr
+from tests._mm import beat, tick
 from bond.protocol import State, Params, UNIT, ProtocolError
 
 N = 300
@@ -86,7 +87,7 @@ def test_conservation():
         assert (st.supply_B(), st.supply_S()) == (b0, s0)
         st.run_auction()
         assert st.supply_B() == b0, seed                     # B dust goes to the reserve
-        assert st.supply_S() == s0 - st.auction_dust_S, seed  # S dust is burned
+        assert st.supply_S() == s0 - st.auction_dust_S - st.buyback_S, seed  # bought-back S is burned
         assert 0 <= st.auction_dust_S <= 20, seed
     return "A3 conservation: no B or S created; dust only (at most 20 micro-S)"
 
@@ -104,8 +105,8 @@ def test_manipulation_costs():
         st.genesis({"mm": 10**9 * UNIT, "att": 10**6 * UNIT},
                    {"mm": 10**6 * UNIT, "att": 10**6 * UNIT}, price=P)
         for k in range(1, 6):          # market maker depth on both sides
-            st.order_buy_S("mm", 10**4 * UNIT, P * (1 - Fr(k, 100)))
-            st.order_sell_S("mm", 10**4 * UNIT, P * (1 + Fr(k, 100)))
+            st.order_buy_S("mm", 10**4 * UNIT, tick(P * (1 - Fr(k, 100))))
+            st.order_sell_S("mm", 10**4 * UNIT, tick(P * (1 + Fr(k, 100))))
         size = rng.choice([10**3, 10**4, 3 * 10**4, 10**5]) * UNIT
         st.order_sell_S("att", size, P / 1000)
         b0, s0 = st.B["att"], st.S["att"] + size
@@ -140,10 +141,14 @@ def test_end_to_end():
 
 
 def test_walk_down_does_not_pay():
-    """A6. An exiting attacker dumps S into the auction for several epochs to
-    push the price down, so exits pay out more S. With exits priced at the
-    highest auction price of the last 5 epochs, the attack never pays, even
-    when the crisis keeps the exit queue open for about two weeks."""
+    """A6 (v0.9). An exiting attacker walks the price of S down so its exit
+    claim is paid in more S: it dumps S at an absurd limit and, to move the
+    reference itself, self-crosses at half the price, every epoch, sized above
+    the counted-trade floor (econ review 1). Each tranche is paid at that
+    day's reference, which moves at most 5% per epoch, so the attacker must
+    hold the price down for weeks while honest bidders buy its S cheap.
+    Gains are measured against the same exit with no attack, for honest
+    bid depth from 0.05% to 5% of S supply per epoch."""
     import itertools
     P = Fr(10)
     def safe(f, *a):
@@ -151,29 +156,32 @@ def test_walk_down_does_not_pay():
             f(*a)
         except ProtocolError:
             pass
-    def run(depth, Y, A, crowd=3 * 10**8, days=90):
-        st = State(p=Params(price_window=5, exit_price_rule="max"))
-        st.genesis({"mm": 10**10 * UNIT, "att": 10**6 * UNIT, "crowd": crowd * UNIT},
-                   {"mm": 10**8 * UNIT, "att": 2 * 10**6 * UNIT}, price=P)
+    def run(depth, Y, A, crowd=3 * 10**8, days=60):
+        st = State(p=Params())
+        st.genesis({"mm": 10**10 * UNIT, "att": 10**9 * UNIT, "crowd": crowd * UNIT},
+                   {"mm": 10**8 * UNIT, "att": 2 * 10**7 * UNIT}, price=P)
         for d in range(days):
-            safe(st.order_buy_S, "mm", 10 * UNIT, P); safe(st.order_sell_S, "mm", 10 * UNIT, P)
+            beat(st, "mm", P)
             for k in range(1, 6):
-                safe(st.order_buy_S, "mm", depth * UNIT, P * (1 - Fr(k, 100)))
-                safe(st.order_sell_S, "mm", depth * UNIT, P * (1 + Fr(k, 100)))
+                safe(st.order_buy_S, "mm", depth * UNIT, tick(P * (1 - Fr(k, 100))))
+                safe(st.order_sell_S, "mm", depth * UNIT, tick(P * (1 + Fr(k, 100))))
             if d == 0:
                 st.request_exit("att", 10**6 * UNIT); st.request_exit("crowd", crowd * UNIT)
             if d < A and st.S.get("att", 0) > 0:
-                st.order_sell_S("att", min(Y * UNIT, st.S["att"]), P / 1000)
+                if Y:
+                    safe(st.order_sell_S, "att", min(Y * UNIT, st.S["att"]), tick(P / 1000))
+                w = min(st.S["att"], 2 * (st.supply_S() // 500 + 5 * depth * UNIT))   # wash: outvotes the whole honest book
+                safe(st.order_sell_S, "att", w, tick(P / 2)); safe(st.order_buy_S, "att", w, tick(P / 2))
             st.close_epoch_auction(UNIT)
-        unv = sum(t - r for w, t, r, _ in st.vest if w == "att")
-        return Fr(st.B.get("att", 0)) + Fr(st.S.get("att", 0) + unv) * P
-    base = run(10**4, 0, 0)
+        owed = sum(t - r for w, t, r, _ in st.vest if w == "att")    # B value still owed
+        return Fr(st.B.get("att", 0)) + owed + Fr(st.S.get("att", 0)) * P
+    base = run(10**5, 0, 0)
     best = None
-    for depth, Y, A in itertools.product([10**3, 10**4, 10**5], [10**4, 10**5, 10**6], [1, 3, 5, 10, 20]):
+    for depth, Y, A in itertools.product([10**4, 10**5, 10**6], [0, 10**4, 10**5], [3, 10, 30]):
         gain = run(depth, Y, A) - base
         assert gain <= 0, (depth, Y, A, float(gain / UNIT))
         best = gain if best is None else max(best, gain)
-    return f"A6 walk-down does not pay: 45 attacks during a 13-day crisis, best result {float(best / UNIT):,.0f} B (a loss)"
+    return f"A6 walk-down does not pay (v0.9): 27 attacks (dumps and half-price self-crosses for up to 30 days), best result {float(best / UNIT):,.0f} B (a loss)"
 
 
 if __name__ == "__main__":

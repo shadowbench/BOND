@@ -63,8 +63,18 @@ def issuer_prices(quotes, chains=CHAINS):
             by_issuer.setdefault(q.issuer, {}).setdefault(q.chain, []).append(q)
     iss = {}
     for i, chs in by_issuer.items():
-        per_chain = {c: (median([q.price for q in qs]), max(q.depth for q in qs)) for c, qs in chs.items()}
-        if len(per_chain) < need:
+        # v0.9.1 (reader review 1): one market per (issuer, chain), the deepest
+        # one, and its price and depth come from the same pool. v0.8 took the
+        # median over however many pools were submitted and the depth of the
+        # largest, so two thin pools (or one thin reading sent twice) outvoted a
+        # deep pool whose depth still made the attack look expensive.
+        per_chain = {}
+        for c, qs in chs.items():
+            q = max(qs, key=lambda q: (q.depth, -q.price))
+            per_chain[c] = (q.price, q.depth)
+        # (reader review 5a) more chains than configured is malformed: the
+        # median would run over extra chains an attacker added
+        if len(per_chain) < need or len(per_chain) > chains:
             continue
         m_i = median([p for p, _ in per_chain.values()])
         ok = [(p, d) for p, d in per_chain.values() if abs(p / m_i - 1) <= AGREE]
@@ -179,9 +189,10 @@ def basket_index(components, quotes, weights=None, cap=None, groups=None, exclud
             live[c.name] = (c, r)
     tw = weights if weights is not None else {c.name: c.weight for c in components}
     target = capped(tw, cap)
+    live = {k: v for k, v in live.items() if target.get(k, 0) > 0}   # zero-weight members carry no vote (code review 6)
     live_w = sum(target[k] for k in live)
     info = {"live": sorted(live), "live_weight": live_w}
-    if live_w < MIN_LIVE:
+    if live_w < MIN_LIVE or not live:
         return None, info
     w = capped({k: target[k] for k in live}, cap)
     rel = [log(r[0] / c.base) for c, r in live.values()]
@@ -208,6 +219,7 @@ def cheapest_majority_cost(issuer_chain_depths, chains=CHAINS):
 SAFETY = 2.0     # margin on action_scale's cost estimate (see tests)
 JUMP = 0.01      # index move per epoch above which the move must be broad
 BROAD = 0.75     # share of weight that must move with a large jump
+MAXMOVE = 0.03   # a larger index move in one epoch is refused even when broad (then M-of-N confirms)
 
 
 def guarded_index(prev, idx, prev_info=None, info=None):
@@ -224,8 +236,11 @@ def guarded_index(prev, idx, prev_info=None, info=None):
         return idx
     if not prev_info or not info or "rel" not in prev_info:
         return None
+    if abs(D) > MAXMOVE:      # v0.9.1 (reader review 7): broad or not, too big for one epoch
+        return None
     w = info["weights"]
-    with_it = sum(w[k] for k in info["rel"] if k in prev_info["rel"]
+    imputed = set(info.get("imputed", ()))   # imputed members move with the rest by construction
+    with_it = sum(w[k] for k in info["rel"] if k in prev_info["rel"] and k not in imputed
                   and log(info["rel"][k] / prev_info["rel"][k]) * D > 0
                   and abs(log(info["rel"][k] / prev_info["rel"][k])) >= abs(D) / 2)
     return idx if with_it >= BROAD else None
@@ -279,7 +294,7 @@ class LevelsReader:
                     # the drift stayed 200 epochs after release. A locked-in drift costs the
                     # attacker nothing to keep, so Bond does not rebase (open problem).
     WINDOW = 10
-    CARRY = 3       # a member missing for up to this many epochs keeps its last price
+    CARRY = 3       # unused since v0.9.1: missing members are imputed, with no age limit
     Q_IN = 2        # an issuer off its member's price for this many epochs is quarantined
     Q_OUT = 5       # ... and readmitted after this many consecutive epochs back on it
 
@@ -289,7 +304,9 @@ class LevelsReader:
         self.hist = []          # (prices, index) of accepted epochs
         self.n = 0
         self._cand = None
-        self.last = {}          # name -> (price, epochs since seen)
+        self.last = {}          # name -> (price, level of the other members when last seen)
+        self.level = 1.0        # chained median move of members live in consecutive commits
+        self._lvl = 1.0
         self.groups = groups    # issuer -> custody group (None: each issuer its own group)
         self.quarantine = {}    # (component, issuer) -> True while quarantined
         self.streak = {}        # (component, issuer) -> (bad epochs, good epochs) in a row
@@ -334,31 +351,56 @@ class LevelsReader:
         return out
 
     def step(self, quotes):
-        """An outage that drops a member would change which members the trim
-        keeps and move the index; a member missing for at most CARRY epochs
-        keeps its last price instead (with zero depth, so thin-market scaling
-        treats it as unprotected)."""
+        """v0.9.1 (reader reviews 2 and 3). A member that is missing is never
+        dropped and the weights are never renormalised: it is imputed at its
+        last accepted price times the median move of the members live now and
+        then, with no age limit, so knocking members out cannot shift which
+        members the trim keeps. Imputed members carry zero depth (action_scale
+        counts them as attacker-controlled). Safe mode unless members genuinely
+        priced this epoch hold MIN_LIVE of the weight: carried prices alone can
+        no longer feed the protocol a frozen index."""
         comps = [Component(c.name, c.weight, self.bases[c.name]) for c in self.components]
-        seen = {q.component for q in quotes}
         live = set()
         byc = {}
         for q in quotes:
             byc.setdefault(q.component, []).append(q)
         self._track_custodians(byc)
         excl = self._excluded()
+        now = {}
         for c in self.components:
-            if component_price(byc.get(c.name, []), groups=self.groups,
-                               exclude=excl.get(c.name, frozenset())) is not None:
+            r = component_price(byc.get(c.name, []), groups=self.groups,
+                                exclude=excl.get(c.name, frozenset()))
+            if r is not None:
                 live.add(c.name)
-        extra = []
+                now[c.name] = r[0]
+        target = capped({c.name: c.weight for c in self.components})
+        live_w = sum(target[k] for k in live)
+        self._live, self._byc = live, byc
+        if live_w < MIN_LIVE:
+            self._cand = None
+            return None, {"live": sorted(live), "live_weight": live_w}
+        # the level of 'everything else': chained through members live at the
+        # last commit and now, so a member missing for many epochs is moved by
+        # all the drift since it was last seen, not by one epoch's
+        moves = [now[k] / self.last[k][0] for k in live if k in self.last and self.last[k][1] == self.level]
+        lvl = self.level * (median(moves) if moves else 1.0)
+        self._lvl = lvl
+        extra, imputed = [], []
         for c in self.components:
-            if c.name not in live and c.name in self.last and self.last[c.name][1] < self.CARRY:
-                p = self.last[c.name][0]
-                extra += [Quote(c.name, f"carry{i}", f"carry{ch}", p, 0.0) for i in range(QUORUM) for ch in range(CHAINS)]
-                quotes = [q for q in quotes if q.component != c.name]
-        idx, info = basket_index(comps, list(quotes) + extra, groups=self.groups, exclude=excl)
-        self._live = live
-        self._byc = byc
+            if c.name not in live and c.name in self.last:
+                p = self.last[c.name][0] * lvl / self.last[c.name][1]
+                extra += [Quote(c.name, f"~impute{i}", f"~impute{ch}", p, 0.0) for i in range(QUORUM) for ch in range(CHAINS)]
+                imputed.append(c.name)
+        qs = [q for q in quotes if q.component in live] + extra
+        idx, info = basket_index(comps, qs, groups=self.groups, exclude=excl)
+        if idx is not None:
+            info["imputed"] = imputed
+            info["live_weight"] = live_w
+            # a member never seen and missing now cannot be imputed: it must not
+            # silently leave the weights either
+            if any(c.name not in live and c.name not in self.last for c in self.components) and self.last:
+                self._cand = None
+                return None, info
         self._cand = (idx, dict(info.get("price", {}))) if idx is not None else None
         return idx, info
 
@@ -366,11 +408,10 @@ class LevelsReader:
         if not self._cand:
             return
         idx, prices = self._cand
+        self.level = self._lvl
         for k, p in prices.items():
-            if k in self._live:
-                self.last[k] = (p, 0)
-            elif k in self.last:
-                self.last[k] = (self.last[k][0], self.last[k][1] + 1)
+            if k in self._live:          # only genuinely priced members update their last price
+                self.last[k] = (p, self.level)   # (price, level of the rest when seen)
 
         self.hist = (self.hist + [(prices, idx)])[-self.WINDOW:]
         self.n += 1
@@ -465,17 +506,29 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
         idx = guard.check(prev[0] if prev else None, idx, pinfo, info)
     else:
         idx = guarded_index(prev[0] if prev else None, idx, pinfo, info)
+    import math
+    if idx is not None and not (math.isfinite(idx) and 1e-9 < idx < 1e9):
+        idx = None                           # validated before anything changes (code review 6)
+    if exits_cap_value is None:
+        # v0.9.1 (reader review 6): scaling is on by default, sized to the
+        # stabilizer's own daily S-mint capacity at the reference price
+        ref = st.reference_price()
+        # (in whole B, the unit of Quote.depth)
+        exits_cap_value = float(st.s_day_start * st.p.g_ppm_per_day // 10**6 * ref) / UNIT if ref > 0 else 0.0
     pi = st.run_auction()                    # first: this epoch's trade (or not) counts
     if idx is None or st.epochs_since_trade >= st.p.stale_epochs:
         rec = st._close_safe(pi, "safe mode")
         rec["basket"] = None
         return rec, None
     scale = action_scale(info, exits_cap_value) if exits_cap_value else 1.0
+    if not exits_cap_value:
+        scale = 1.0
     saved = (st.p.g_ppm_per_day, st.p.e_ppm_per_day)
     object.__setattr__(st.p, "g_ppm_per_day", int(saved[0] * scale))
     object.__setattr__(st.p, "e_ppm_per_day", int(saved[1] * scale))
     try:
-        rec = st._close_live(pi, max(1, int(UNIT / idx)))
+        from fractions import Fraction
+        rec = st._close_live(pi, Fraction(UNIT) / Fraction(idx))
     finally:
         object.__setattr__(st.p, "g_ppm_per_day", saved[0])
         object.__setattr__(st.p, "e_ppm_per_day", saved[1])
@@ -509,6 +562,18 @@ def action_scale(info, exits_cap_value, blocks_per_epoch=7200, max_profit_share=
         if got > TRIM:
             break
     a /= got ** 2
+    # v0.9.1 (reader review 6): the broad push. Moving members that hold
+    # 1 - TRIM of the weight by D each moves the trimmed mean by D, and the
+    # guard accepts it at once as a move of B itself. Its cost is the sum of
+    # those members' costs at D; the attacker takes whichever is cheaper.
+    order_b = sorted(w, key=lambda k: info.get("cheapest", {}).get(k, dep[k] / 2) / max(w[k], 1e-12))
+    a_b, got_b = 0.0, 0.0
+    for k in order_b:
+        a_b += blocks_per_epoch * info.get("cheapest", {}).get(k, dep[k] / 2) / 8
+        got_b += w[k]
+        if got_b >= 1 - TRIM:
+            break
+    a = min(a, a_b)
     a /= SAFETY          # calibrated by simulation: the closed form overstates the attacker's cost ~1.5x
     allowed = 4 * a * max_profit_share
     return min(1.0, allowed / exits_cap_value) if exits_cap_value > 0 else 1.0
