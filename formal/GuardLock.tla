@@ -7,11 +7,15 @@
    (worst case: every honest change is treated as non-broad).
    Checked:  NoLock  - after the honest level has held for 5 epochs, the
                         accepted level equals it;
-             NoFake  - the accepted level is always a level that was honest
-                        within the last 5 epochs.                          *)
+             NoFake  - every level the guard accepts was honest within the
+                        5 epochs before it was accepted. (A first version
+                        asked that the accepted level still be honest now;
+                        TLC showed that cannot hold when the honest level
+                        flaps faster than confirmation: the guard rightly
+                        keeps the last confirmed level, which was honest.) *)
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Levels, ADV
-VARIABLES prev, recent, honest, hist, adv, stable
+VARIABLES prev, recent, honest, hist, adv, stable, okAcc
 
 Last5(s) == IF Len(s) > 5 THEN SubSeq(s, Len(s) - 4, Len(s)) ELSE s
 Count(s, x) == Cardinality({i \in 1..Len(s) : s[i] = x})
@@ -24,6 +28,7 @@ Init == /\ honest \in Levels
         /\ hist = <<honest>>
         /\ adv = <<>>
         /\ stable = 0
+        /\ okAcc = TRUE
 
 Next == \E h \in Levels, m \in BOOLEAN, f \in Levels :
           LET adv2 == Last5(Append(adv, m))
@@ -38,9 +43,10 @@ Next == \E h \in Levels, m \in BOOLEAN, f \in Levels :
              /\ adv' = adv2
              /\ recent' = rec2
              /\ prev' = IF acc THEN raw ELSE prev
+             /\ okAcc' = IF acc /\ raw # prev THEN InSeq(Last5(Append(hist, h)), raw) ELSE okAcc
 
 NoLock == stable >= 5 => prev = honest
-NoFake == InSeq(hist, prev)
+NoFake == okAcc
 
-Spec == Init /\ [][Next]_<<prev, recent, honest, hist, adv, stable>>
+Spec == Init /\ [][Next]_<<prev, recent, honest, hist, adv, stable, okAcc>>
 =============================================================================

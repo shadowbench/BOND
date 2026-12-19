@@ -1,0 +1,8 @@
+== GuardLock.cfg
+Model checking completed. No error has been found.
+372405 states generated, 31710 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 7.
+== GuardLock_adv3.cfg
+Error: Invariant NoFake is violated.
+1161 states generated, 699 distinct states found, 619 states left on queue.
+The depth of the complete state graph search is 4.
