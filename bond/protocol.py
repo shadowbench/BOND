@@ -46,7 +46,10 @@ class Params:
     vest_days: int = 30              # settled S unlocks linearly over this long
     price_window: int = 5            # the reference price of S is the median of the last K auction prices
     exit_price_rule: str = "ref"     # only "ref" (v0.9 removed v0.7's unsafe "max")
-    ref_step_ppm: int = 50_000       # the reference price of S moves at most 5% per epoch
+    ref_step_ppm: int = 50_000       # the reference price of S rises at most 5% per epoch ...
+    ref_step_down_ppm: int = 50_000  # ... and falls at most 5%. A faster fall (10-20%) paid crash exits
+                                     # nearer their value (-8%/-4% instead of -14%) but let a walk-down
+                                     # pay against very thin honest bids (+11% of the exit); kept at 5%.
     min_order: int = 1_000           # smallest auction order (micro-S): no free junk orders
     # --- v0.9 (second red-team round)
     min_exit: int = 1_000_000        # smallest exit request (micro-B): no dust that never fills
@@ -123,8 +126,10 @@ class State:
     # ---------------- user actions ----------------
     def transfer(self, frm: str, to: str, amount: int):
         amount = int(amount)
+        if amount <= 0 or amount > self.p.max_amount:
+            raise ProtocolError("insufficient B")
         fee = -(-amount * self.p.fee_ppm // 10**6)    # rounded up: no free transfers (finding 10)
-        if amount <= 0 or self.B.get(frm, 0) < amount + fee:
+        if self.B.get(frm, 0) < amount + fee:
             raise ProtocolError("insufficient B")
         self.B[frm] -= amount + fee
         self.B[to] = self.B.get(to, 0) + amount
@@ -279,8 +284,9 @@ class State:
             if self.ref <= 0:
                 self.ref = target
             else:
-                step = Fraction(self.p.ref_step_ppm, 10**6)
-                lo, hi = self.ref * (1 - step), self.ref * (1 + step)
+                up = Fraction(self.p.ref_step_ppm, 10**6)
+                down = Fraction(self.p.ref_step_down_ppm, 10**6)
+                lo, hi = self.ref * (1 - down), self.ref * (1 + up)
                 r = min(max(target, lo), hi)
                 # bounded size (code review 10): round to 1e-12 B, staying inside the band
                 q = Fraction(int(r * 10**12), 10**12)

@@ -6,9 +6,9 @@ Metrics (each on fixed seeds, so configurations are compared on the same worlds)
   creep_err  largest index error while a 23%-weight set creeps +0.5%/epoch (held)
   false_safe safe-mode epochs in 300 honest epochs (guard false alarms)
   custody2   largest index error when 2 of 5 custodians fail in every member at once
-  custody3   largest index error when 3 of 5 fail (anything above 2% = a wrong price used)
-  pump_gain  attacker's gain from one self-trade at 10x the price, entries over 6 epochs (fraction of fair)
-  crash_lag  exits paid at the reference during a 50% one-day S crash: overpayment to exiters (fraction)
+  custody3   largest index error when 3 of 5 fail, in epochs whose price was used (safe-mode epochs use none)
+  pump_gain  entrant's gain over fair value after one self-trade at 10x the price (an honest entry at a 1% premium gains ~0.01)
+  crash_lag  exit value paid during a 50% one-day S crash, at the true price, minus 1 (negative = exiters underpaid)
 
 Run: python3 -m tests.sweep_params  (from the repo root)
 """
@@ -71,18 +71,18 @@ def _pair(seed, epochs, attack):
                        dict(infa, rel=infa.get("price", {}))) if ia is not None else None
         if acc is not None:
             ra.commit(); pa = (ia, infa)
+            if ph:                       # error of a price actually used (safe-mode epochs use none)
+                errs.append((t, abs(pa[0] / ph[0] - 1)))
         else:
             safe += 1
-        if pa and ph:
-            errs.append((t, abs(pa[0] / ph[0] - 1)))
     return errs, safe
 
 
 def reader_metrics(cfg, seeds=6):
     set_reader(cfg)
-    push = sorted(next(e for t, e in _pair(s, 201, lambda t, p: _q(p, {"GBP", "INR", "CHF", "BRL"}, 1.3) if t == 200 else _q(p))[0] if t == 200)
-                  for s in range(seeds))
-    creep = max(max(e for t, e in _pair(s, 300, lambda t, p: _q(p, {"GOLD", "OIL", "WHEAT", "INR"}, 1.005 ** max(0, t - 100)))[0] if t >= 100)
+    push = sorted(next((e for t, e in _pair(s, 201, lambda t, p: _q(p, {"GBP", "INR", "CHF", "BRL"}, 1.3) if t == 200 else _q(p))[0] if t == 200), 0.0)
+                  for s in range(seeds))   # 0.0 when the guard refused the pushed epoch (no price used)
+    creep = max(max([e for t, e in _pair(s, 300, lambda t, p: _q(p, {"GOLD", "OIL", "WHEAT", "INR"}, 1.005 ** max(0, t - 100)))[0] if t >= 100] or [0])
                 for s in range(seeds))
     false_safe = sum(_pair(s, 300, lambda t, p: _q(p))[1] for s in range(seeds)) / seeds
     c2 = max(max([e for t, e in _pair(s, 120, lambda t, p: _q(p, fail=(0, 1) if t >= 40 else ()))[0] if t >= 40] or [0]) for s in range(seeds))
@@ -97,6 +97,7 @@ def stab_metrics(cfg):
     st.genesis({"att": 10**8 * UNIT, "mm": 10**10 * UNIT}, {"att": 10**7 * UNIT, "mm": 10**8 * UNIT}, price=Fr(10))
     fair = got = 0
     for e in range(7):
+        b0 = st.B["att"]                 # before its orders: escrow returned is not a gain
         st.order_buy_S("mm", 10**5 * UNIT, Fr(99, 10)); st.order_sell_S("mm", 10**5 * UNIT, Fr(101, 10))
         beat(st, "mm", Fr(10))
         if e == 0:
@@ -104,26 +105,24 @@ def stab_metrics(cfg):
         if e >= 1:
             s_in = min(st.S["att"], 10**6 * UNIT)
             st.request_entry("att", s_in)
-        b0 = st.B["att"]
         rec = st.close_epoch_auction(101 * UNIT // 100)
         burned = rec.get("entry_burned_S", 0)
-        got += st.B["att"] - b0
-        fair += burned * 10 * 9 // 10 // 1          # fair B for S burned at 10, minus 10% seigniorage
+        if burned:
+            got += st.B["att"] - b0
+            fair += burned * 10          # S at its true 10 B; B minted at the peg (an honest entrant at a 1% premium gains ~1%)
     pump_gain = got / fair - 1 if fair else 0.0
     # crash lag: S falls from 10 to 5 in one day and stays; exits paid at the lagging reference
     st = State(p=p)
     st.genesis({"x": 10**8 * UNIT, "mm": 10**10 * UNIT}, {"mm": 10**8 * UNIT}, price=Fr(10))
     st.request_exit("x", 10**6 * UNIT)
-    paid_val = 0.0; filled = 0
-    for e in range(30):
+    paid_val = 0.0; paid_B = 0
+    for e in range(45):                # v0.9: claims are paid in daily tranches; value each at the true price
         P = Fr(10) if e == 0 else Fr(5)
         st.order_buy_S("mm", 10**5 * UNIT, tick(P * Fr(99, 100))); st.order_sell_S("mm", 10**5 * UNIT, tick(P * Fr(101, 100)))
         beat(st, "mm", P)
         rec = st.close_epoch_auction(UNIT * 99 // 100)
-        if rec.get("exit_filled_B"):
-            filled += rec["exit_filled_B"]; paid_val += rec["s_minted"] * float(P)
-        if not st.exit_q:
-            break
+        paid_B += rec.get("claim_paid_B", 0); paid_val += rec["s_minted"] * float(P)
+    filled = paid_B
     crash_lag = paid_val / filled - 1 if filled else 0.0
     return dict(pump_gain=pump_gain, crash_lag=crash_lag)
 

@@ -11,7 +11,7 @@ prices, shrinks any failure to a minimal sequence, and checks after every step:
   I5  safe mode mints nothing
   I6  refunds never exceed the fees in the pool
   I7  exit claims conserve value: owed after = owed before + filled - paid - dust (dust < 1 micro-S per claim)
-  I8  the reference price of S moves at most ref_step per epoch
+  I8  the reference price of S rises at most ref_step and falls at most ref_step_down per epoch
 
 Run: python3 -m tests.test_stateful  (from the repo root)
 """
@@ -101,8 +101,8 @@ class Bond(RuleBasedStateMachine):
         assert 0 <= dust <= n0 * (int(s.reference_price() * 2 * UNIT) // UNIT + 2), ("I7", dust)
         r1 = s.reference_price()
         if ref0 > 0:
-            step = Fr(s.p.ref_step_ppm, 10**6)
-            assert ref0 * (1 - step) <= r1 <= ref0 * (1 + step), ("I8", ref0, r1)
+            up, down = Fr(s.p.ref_step_ppm, 10**6), Fr(s.p.ref_step_down_ppm, 10**6)
+            assert ref0 * (1 - down) <= r1 <= ref0 * (1 + up), ("I8", ref0, r1)
 
     @rule(pb=st.integers(UNIT // 2, 2 * UNIT))
     def close_auction(self, pb):

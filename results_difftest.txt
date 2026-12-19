@@ -1,1 +1,1 @@
-DIFFTEST identical: 30000 epoch closes over 100 random worlds, Python reference == Rust port (v0.8)
+DIFFTEST identical: 30000 epoch closes over 250 random worlds, Python reference == Rust port

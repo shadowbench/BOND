@@ -1,0 +1,26 @@
+baseline               push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000  pump_gain=0.0090  crash_lag=-0.1421
+AGREE=0.01             push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+AGREE=0.05             push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+CAP=0.15               push_err=0.0008  creep_err=0.1027  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+CAP=0.3                push_err=0.0006  creep_err=0.0598  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+TRIM=0.15              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+TRIM=0.35              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+JUMP=0.005             push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+JUMP=0.02              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+BROAD=0.6              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+BROAD=0.9              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+CONFIRM=2              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+CONFIRM=4              push_err=0.0006  creep_err=0.0633  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+ref_step_ppm=20000     pump_gain=0.0090  crash_lag=-0.3261
+ref_step_ppm=100000    pump_gain=0.0090  crash_lag=-0.0772
+ref_step_ppm=200000    pump_gain=0.0090  crash_lag=-0.0443
+price_window=3         pump_gain=0.0090  crash_lag=-0.1252
+price_window=9         pump_gain=0.0090  crash_lag=-0.1758
+g_ppm_per_day=10000    pump_gain=0.0090  crash_lag=-0.1421
+g_ppm_per_day=50000    pump_gain=0.0090  crash_lag=-0.1421
+joint (25 random configs near defaults): worst push_err=0.0008  creep_err=0.1027  false_safe=0.0000  custody2=0.0000  custody3=0.0000
+
+downward reference step (same crash and the econ walk-down script, honest bids 0.05% of S per epoch):
+  5% (kept)   crash exits paid -14.2% of value; walk-down: every case a loss (best -3.6% of the exit)
+  10%         crash -7.7%;  walk-down gains +10.7% of the exit
+  15%         crash -5.6%;  walk-down gains +11.1% of the exit
