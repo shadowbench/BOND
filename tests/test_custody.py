@@ -10,7 +10,7 @@ Run: python3 -m tests.test_custody  (from the repo root)
 """
 import random
 from math import exp
-from bond.basket import Quote, Component, LevelsReader, Guard
+from centaura.basket import Quote, Component, LevelsReader, Guard
 
 SPEC = [("USD", .22, .004), ("EUR", .18, .004), ("CNY", .12, .003), ("JPY", .08, .006),
         ("GBP", .06, .005), ("INR", .05, .004), ("CHF", .04, .005), ("BRL", .03, .010),

@@ -4,7 +4,7 @@ issuers, i.e. the 2 shallowest of 3 chains in the 3 shallowest of 5 issuers. Wit
 true cost is a small fraction of the modelled one, so the profit bound (0.1% of E) is off by that factor.
 Uses action_scale's own cost model (V*x^2/8 per block) for both sides."""
 from common import *
-from bond.basket import Quote, Component, basket_index, action_scale, TRIM, SAFETY
+from centaura.basket import Quote, Component, basket_index, action_scale, TRIM, SAFETY
 SPEC = [("USD", .22), ("EUR", .18), ("CNY", .12), ("JPY", .08), ("GBP", .06), ("INR", .05), ("CHF", .04),
         ("BRL", .03), ("GOLD", .08), ("OIL", .06), ("WHEAT", .04), ("COPPER", .04)]
 COMPS = [Component(n, w, 1.0) for n, w in SPEC]

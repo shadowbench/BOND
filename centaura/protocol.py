@@ -1,4 +1,4 @@
-"""Bond reference protocol, v0.9 (after two red-team reviews).
+"""Centaura reference protocol, v0.9 (after two red-team reviews).
 
 A deterministic state machine for money with no issuer and no collateral.
 

@@ -2,7 +2,7 @@
 import random
 from math import exp, log
 from common import *
-from bond.basket import Quote, Component, basket_index
+from centaura.basket import Quote, Component, basket_index
 SPEC = [("USD", .22), ("EUR", .18), ("CNY", .12), ("JPY", .08), ("GBP", .06), ("INR", .05), ("CHF", .04),
         ("BRL", .03), ("GOLD", .08), ("OIL", .06), ("WHEAT", .04), ("COPPER", .04)]
 COMPS = [Component(n, w, 1.0) for n, w in SPEC]

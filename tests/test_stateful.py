@@ -18,15 +18,15 @@ Run: python3 -m tests.test_stateful  (from the repo root)
 from fractions import Fraction as Fr
 from hypothesis import settings, strategies as st, HealthCheck
 from hypothesis.stateful import RuleBasedStateMachine, rule, invariant, initialize, precondition
-from bond.protocol import State, Params, UNIT, ProtocolError
-from bond.anchor import Reading
+from centaura.protocol import State, Params, UNIT, ProtocolError
+from centaura.anchor import Reading
 
 ACCTS = ["a", "b", "c", "d"]
 amt = st.integers(min_value=0, max_value=10**9 * UNIT) | st.integers(min_value=0, max_value=5000)
 price = st.integers(min_value=1, max_value=10**12).map(lambda n: Fr(n, 10**6))   # the protocol's tick
 
 
-class Bond(RuleBasedStateMachine):
+class Centaura(RuleBasedStateMachine):
     @initialize(epd=st.sampled_from([1, 2, 4]), p0=price,
                 bs=st.lists(st.integers(0, 10**10 * UNIT), min_size=4, max_size=4),
                 ss=st.lists(st.integers(0, 10**8 * UNIT), min_size=4, max_size=4))
@@ -127,12 +127,12 @@ class Bond(RuleBasedStateMachine):
         assert s.pool >= 0 and s.reserve >= 0, "I1 pool/reserve"
 
 
-TestBond = Bond.TestCase
-TestBond.settings = settings(max_examples=3000, stateful_step_count=60, deadline=None,
+TestCentaura = Centaura.TestCase
+TestCentaura.settings = settings(max_examples=3000, stateful_step_count=60, deadline=None,
                              suppress_health_check=list(HealthCheck))
 
 if __name__ == "__main__":
     import unittest
-    r = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromTestCase(TestBond))
+    r = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.loadTestsFromTestCase(TestCentaura))
     print("STATEFUL: " + ("all invariants held over 3,000 generated sequences of up to 60 steps"
                           if r.wasSuccessful() else "FAILED"))

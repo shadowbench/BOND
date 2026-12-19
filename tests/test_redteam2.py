@@ -14,9 +14,9 @@ R9  entries cannot be bought at a stale high price after a fall (auction 1, entr
 import math
 import random
 from fractions import Fraction as Fr
-from bond.protocol import State, Params, UNIT, ProtocolError
-from bond.auction import clear
-from bond.basket import Quote, Component, component_price, LevelsReader
+from centaura.protocol import State, Params, UNIT, ProtocolError
+from centaura.auction import clear
+from centaura.basket import Quote, Component, component_price, LevelsReader
 
 NAMES = [f"m{i}" for i in range(10)]
 COMPS = [Component(n, 0.1, 1.0) for n in NAMES]

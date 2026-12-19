@@ -5,8 +5,8 @@ Run: python3 -m tests.test_anchor  (from the repo root)
 import random
 from fractions import Fraction as Fr
 from tests._mm import beat, tick
-from bond.anchor import Reading, anchor_price
-from bond.protocol import State, Params, UNIT
+from centaura.anchor import Reading, anchor_price
+from centaura.protocol import State, Params, UNIT
 
 N = 2000
 CHAINS = ["ethereum", "solana", "base", "arbitrum", "tron", "avalanche", "polygon", "bnb", "proxima"]

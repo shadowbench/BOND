@@ -4,7 +4,7 @@ for 200 epochs and its release. Compared with an honest twin fed the same
 prices without manipulation."""
 import sys, random, math
 sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), ".."))
-from bond.basket import Quote, Component, LevelsReader, Guard
+from centaura.basket import Quote, Component, LevelsReader, Guard
 
 SPEC = [("USD", .22, .004), ("EUR", .18, .004), ("CNY", .12, .003), ("JPY", .08, .006), ("GBP", .06, .005),
         ("INR", .05, .004), ("CHF", .04, .005), ("BRL", .03, .010), ("GOLD", .08, .010), ("OIL", .06, .020),

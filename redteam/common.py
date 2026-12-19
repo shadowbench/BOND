@@ -1,7 +1,7 @@
 import sys
 sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), ".."))
 from fractions import Fraction as Fr
-from bond.protocol import State, Params, UNIT, ProtocolError
+from centaura.protocol import State, Params, UNIT, ProtocolError
 
 def mk(Bsup=10**9, Ssup=10**8, price=10, extra_B=None, extra_S=None):
     st = State(p=Params(epochs_per_day=1))

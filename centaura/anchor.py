@@ -2,7 +2,7 @@
 read from proven markets instead of reported by anyone.
 
 No blockchain can verify an off-chain fact by itself; "what a dollar is" is
-one. Bond shrinks that trust as far as it goes:
+one. Centaura shrinks that trust as far as it goes:
 
   * Sources are markets where B trades against a dollar token, each on some
     public chain. Each reading arrives with a proof (a light-client or storage

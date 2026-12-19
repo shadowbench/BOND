@@ -1,4 +1,4 @@
-# Bond
+# Centaura
 
 A peer-to-peer global unit of account: money with no issuer, no collateral and no
 national reference, held stable by a stabilizer that gives no one an advantage for
@@ -16,10 +16,10 @@ finding was fixed or is stated as open.
 
 | Path | What it is |
 | --- | --- |
-| `bond/protocol.py` | Reference state machine: two tokens, daily epochs; exits are claims paid in 30 daily tranches at each day's price; S minting and B expansion capped at 2% a day; entries capped by the epoch's own price and a 30-price median; a counted-trade floor; fee refunds split between payer and payee; an organic-first buyback; safe mode |
-| `bond/auction.py` | Uniform-price batch auction: largest volume, smallest imbalance, then nearest the reference; exact largest-remainder fills; O(n log n) |
-| `bond/basket.py` | Basket reader: one market per issuer and chain, custody groups voting once, all-but-one agreement, 20% cap, imputation of missing members (never renormalised), trimmed mean, guard with a 3% move cap and M-of-N confirmation, thin-market scaling on by default; the bridge is experimental and not used by the stabilizer |
-| `bond/anchor.py` | Older single-currency anchor (median of issuer medians), kept for the dollar-anchored mode |
+| `centaura/protocol.py` | Reference state machine: two tokens, daily epochs; exits are claims paid in 30 daily tranches at each day's price; S minting and B expansion capped at 2% a day; entries capped by the epoch's own price and a 30-price median; a counted-trade floor; fee refunds split between payer and payee; an organic-first buyback; safe mode |
+| `centaura/auction.py` | Uniform-price batch auction: largest volume, smallest imbalance, then nearest the reference; exact largest-remainder fills; O(n log n) |
+| `centaura/basket.py` | Basket reader: one market per issuer and chain, custody groups voting once, all-but-one agreement, 20% cap, imputation of missing members (never renormalised), trimmed mean, guard with a 3% move cap and M-of-N confirmation, thin-market scaling on by default; the bridge is experimental and not used by the stabilizer |
+| `centaura/anchor.py` | Older single-currency anchor (median of issuer medians), kept for the dollar-anchored mode |
 | `tests/` | Property tests, a Hypothesis state machine, soak tests, custody tests, regression tests for both reviews, a parameter sweep and the differential test against the Rust port |
 | `formal/` | TLA+ model of the guard's confirmation rule, checked with TLC |
 | `redteam/` | The first review's exploit scripts (`f*.py`, against v0.7) and their reruns on v0.8 (`v8_*.py`) |
@@ -46,10 +46,10 @@ over 250 random worlds, identical.
 
 - Custody: every tokenized basket member depends on custodians; tokenized gold sits with two.
 - Depth: non-dollar on-chain markets are under 1% of stablecoins today, so the bridge would start in dollars.
-- Bond needs S to trade at least 0.1% of its value per epoch; below that it pauses.
+- Centaura needs S to trade at least 0.1% of its value per epoch; below that it pauses.
 - Walking the price of S up to enter at it still pays when honest asks are very thin (0.05% of S per epoch).
 - In a sudden crash early exit tranches are paid below fair value while the reference catches up.
-- Dispersion against memory: Bond does not reset bases, so honest members drift apart over years.
+- Dispersion against memory: Centaura does not reset bases, so honest members drift apart over years.
 - Purchasing power: a basket of currencies inherits its members' inflation; gold helps but does not
   guarantee it.
 

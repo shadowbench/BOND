@@ -1,5 +1,5 @@
 ---------------------------- MODULE GuardLock ----------------------------
-(* Bond's index guard, abstracted. Each epoch the true (honest) level may
+(* Centaura's index guard, abstracted. Each epoch the true (honest) level may
    change; an adversary may replace the observed level with a false one, but
    in at most ADV of any 5 consecutive epochs (holding a false price costs it
    money every block). A level equal to the last accepted one passes at once;

@@ -1,4 +1,4 @@
-"""Basket reader: the price of Bond's unit, read from proven on-chain markets.
+"""Basket reader: the price of Centaura's unit, read from proven on-chain markets.
 
 The unit is a basket of currencies and commodities. Each component is quoted
 by several independent issuers of tokenized versions, on several chains.
@@ -292,7 +292,7 @@ class LevelsReader:
     REBASE = 0      # 0 = never. Rebasing (tested at 10) cut a one-epoch push on 18% of
                     # the weight to a 0.40% median move, but locked in a slow creep: 8% of
                     # the drift stayed 200 epochs after release. A locked-in drift costs the
-                    # attacker nothing to keep, so Bond does not rebase (open problem).
+                    # attacker nothing to keep, so Centaura does not rebase (open problem).
     WINDOW = 10
     CARRY = 3       # unused since v0.9.1: missing members are imputed, with no age limit
     Q_IN = 2        # an issuer off its member's price for this many epochs is quarantined
@@ -427,7 +427,7 @@ class ChainedReader:
 
     A chain-linked trimmed index has memory: an attacker who pushes components
     up slowly (counted) and releases them in one jump (trimmed) leaves part of
-    the drift in the index for good. Bond steers on the levels reader instead.""
+    the drift in the index for good. Centaura steers on the levels reader instead.""
 
     Each epoch's change is the weighted trimmed mean of the components' own
     price changes since the last live epoch, over components live in both.
@@ -483,7 +483,7 @@ class ChainedReader:
 
 
 def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reader=None, guard=None):
-    """Close one Bond epoch with the basket as the unit.
+    """Close one Centaura epoch with the basket as the unit.
 
     Quotes are B per unit of each component, so B's price in basket units is
     1 / index. Safe mode (no quorum, jump, stale auction) mints nothing, exactly
@@ -491,7 +491,7 @@ def close_epoch_basket(st, components, quotes, prev, exits_cap_value=None, reade
     daily caps are scaled by action_scale. `prev` is the (index, info) of the
     last live epoch, or None. Returns (record, (index, info) or None).
     """
-    from bond.protocol import UNIT
+    from centaura.protocol import UNIT
     if reader is not None:
         idx, info = reader.step(quotes)
         pinfo = {"rel": info.get("prev_rel", {})} if isinstance(reader, ChainedReader) and prev else (prev[1] if prev else None)

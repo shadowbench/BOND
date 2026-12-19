@@ -1,4 +1,4 @@
-"""Soak test: every part of Bond at once, thousands of random adversarial epochs.
+"""Soak test: every part of Centaura at once, thousands of random adversarial epochs.
 
 Users pay each other, queue exits and entries, cancel, and trade S in the
 auction around a drifting true price; markets on several chains feed the
@@ -11,8 +11,8 @@ Run: python3 -m tests.test_soak  (from the repo root)
 import random
 from fractions import Fraction as Fr
 from tests._mm import beat, tick
-from bond.protocol import State, Params, UNIT, ProtocolError
-from bond.anchor import Reading
+from centaura.protocol import State, Params, UNIT, ProtocolError
+from centaura.anchor import Reading
 
 CHAINS = ["ethereum", "solana", "base", "arbitrum", "tron"]
 ISSUERS = ["USDC", "USDT", "PYUSD", "FDUSD"]

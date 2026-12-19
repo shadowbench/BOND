@@ -15,10 +15,10 @@ Run: python3 -m tests.sweep_params  (from the repo root)
 import random, sys, json
 from math import exp
 from fractions import Fraction as Fr
-import bond.basket as bk
+import centaura.basket as bk
 from tests._mm import beat, tick
-from bond.basket import Quote, Component, LevelsReader, Guard
-from bond.protocol import State, Params, UNIT, ProtocolError
+from centaura.basket import Quote, Component, LevelsReader, Guard
+from centaura.protocol import State, Params, UNIT, ProtocolError
 
 SPEC = [("USD", .22, .004), ("EUR", .18, .004), ("CNY", .12, .003), ("JPY", .08, .006),
         ("GBP", .06, .005), ("INR", .05, .004), ("CHF", .04, .005), ("BRL", .03, .010),

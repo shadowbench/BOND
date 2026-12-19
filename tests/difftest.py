@@ -1,13 +1,13 @@
-"""Differential test: the Rust port of Bond (Proxima testnet, src/bond) against this
+"""Differential test: the Rust port of Centaura (Proxima testnet, src/centaura) against this
 Python reference. Random operation logs are replayed through both; the full state digest
 after every epoch close must be identical.
 
-Run: python3 -m tests.difftest <path to bond_replay binary> [worlds] [epochs]
+Run: python3 -m tests.difftest <path to centaura_replay binary> [worlds] [epochs]
 """
 import json, random, subprocess, sys
 from fractions import Fraction as Fr
-from bond.protocol import State, Params, UNIT, ProtocolError
-from bond.anchor import Reading
+from centaura.protocol import State, Params, UNIT, ProtocolError
+from centaura.anchor import Reading
 from tests._mm import tick
 
 CHAINS = ["ethereum", "solana", "base", "arbitrum", "tron"]
